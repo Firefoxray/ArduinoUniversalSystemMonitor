@@ -21,7 +21,7 @@ SKETCHES = {
     ("UNO R4 WiFi", "3.5"): ("R4_WIFI35", "arduino:renesas_uno:unor4wifi"),
     ("UNO R3", "2.8"): ("R3_MonitorScreen28", "arduino:avr:uno"),
     ("UNO R3", "3.5"): ("R3_MonitorScreen35", "arduino:avr:uno"),
-    ("Mega 2560", "2.8"): ("R3_MEGA_MonitorScreen28", "arduino:avr:mega"),
+    ("Mega 2560", "2.8"): ("R3_MEGA_MonitorScreen28", "arduino:avr:mega:cpu=atmega2560"),
     ("Mega 2560", "3.5"): ("R3_MEGA_MonitorScreen35", "arduino:avr:mega:cpu=atmega2560"),
 }
 
@@ -145,6 +145,7 @@ class StagedFlash:
             directory = Path(self.temp.name)
             self.sketch = directory / name
             self.output = directory / "compiled"
+            self.build = directory / "build"
             # Deliberately exclude inherited machine-specific settings. Flash only
             # the settings visible in this form and the sketch's default pages.
             shutil.copytree(Path(root) / name, self.sketch,
@@ -162,7 +163,7 @@ class StagedFlash:
             raise
 
     def compile_args(self):
-        return ["compile", "--fqbn", self.fqbn, "--output-dir", str(self.output), str(self.sketch)]
+        return ["compile", "--fqbn", self.fqbn, "--build-path", str(self.build), "--output-dir", str(self.output), str(self.sketch)]
 
     def upload_args(self, port):
         return ["upload", "--fqbn", self.fqbn, "--port", port, "--input-dir", str(self.output), str(self.sketch)]

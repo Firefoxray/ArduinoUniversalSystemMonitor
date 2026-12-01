@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import sys
 import socket
+import shutil
 from PySide6.QtCore import QProcess, Signal
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QFormLayout, QLabel, QComboBox,
@@ -100,6 +101,14 @@ class FlashPanel(QWidget):
         for button in (self.setup, self.compile, self.upload):
             controls.addWidget(button)
         layout.addLayout(controls)
+        if sys.platform == "linux":
+            service_row = QHBoxLayout()
+            for label, verb in (("Stop monitor service", "stop"), ("Start monitor service", "start")):
+                button = QPushButton(label)
+                button.setToolTip("Local systemd service; requires authorization. Does not install or change startup policy.")
+                button.clicked.connect(lambda _checked=False, verb=verb: self.service_action(verb))
+                service_row.addWidget(button)
+            layout.addLayout(service_row)
         self.status = QLabel("")
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
@@ -175,6 +184,10 @@ class FlashPanel(QWidget):
     def begin(self, upload):
         if self.busy:
             return
+        reason = self.can_upload()
+        if reason:
+            self.status.setText(reason)
+            return
         try:
             settings = self.settings()
             validate_settings(settings)
@@ -202,6 +215,10 @@ class FlashPanel(QWidget):
     def install_prerequisites(self):
         if self.busy:
             return
+        reason = self.can_upload()
+        if reason:
+            self.status.setText(reason)
+            return
         try:
             settings = self.settings()
             self.queue = prerequisite_commands(settings.family, settings.screen)
@@ -215,6 +232,27 @@ class FlashPanel(QWidget):
         self.log.clear()
         self.set_busy(True)
         self.run("setup", self.queue.pop(0))
+
+    def service_action(self, verb):
+        if self.busy or sys.platform != "linux" or verb not in ("start", "stop"):
+            return
+        reason = self.can_upload()
+        if reason:
+            self.status.setText(reason)
+            return
+        pkexec = shutil.which("pkexec")
+        systemctl = shutil.which("systemctl")
+        if not pkexec or not systemctl:
+            self.status.setText(f"Run manually: sudo systemctl {verb} arduino-monitor.service")
+            return
+        if QMessageBox.question(self, "Local monitor service",
+                                f"{verb.capitalize()} arduino-monitor.service on this computer?") != QMessageBox.StandardButton.Yes:
+            return
+        self.phase = "service"
+        self.set_busy(True)
+        self.status.setText(f"Requesting service {verb}…")
+        self.log.appendPlainText(f"> systemctl {verb} arduino-monitor.service")
+        self.process.start(pkexec, [systemctl, verb, "arduino-monitor.service"])
 
     def set_busy(self, busy):
         self.busy = busy
@@ -267,12 +305,13 @@ class FlashPanel(QWidget):
         else:
             self.status.setText({"compile": "Compilation succeeded; no firmware uploaded.",
                                  "upload": "Upload succeeded. Check the physical display and restart telemetry.",
-                                 "setup": "Arduino prerequisites installed."}[self.phase])
+                                 "setup": "Arduino prerequisites installed.",
+                                 "service": "Service action completed."}[self.phase])
             self.finish_session()
 
     def failed(self, error):
         if error == QProcess.ProcessError.FailedToStart:
-            self.status.setText(f"Arduino CLI could not start: {self.process.errorString()}")
+            self.status.setText(f"Command could not start: {self.process.errorString()}")
             self.finish_session()
 
     def finish_session(self):

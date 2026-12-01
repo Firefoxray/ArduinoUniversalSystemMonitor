@@ -223,8 +223,8 @@ Board management stages one selected official UNO R4 WiFi, UNO R3 or Mega
 2560 sketch in a private temporary directory. R4 uses the existing 3.5-inch
 DIYables firmware; R3/Mega support the existing 2.8/3.5-inch variants. Choose
 Normal (1) or Flipped (3), compile only or compile and flash. To upload, connect
-only the intended board, stop the legacy Linux service manually or stop the
-Windows GUI sender, and close other serial tools. Restart telemetry manually
+only the intended board, stop the legacy Linux service using the explicit authorized Stop button (or
+systemctl manually), or stop the Windows GUI sender, and close other serial tools. Restart telemetry manually
 after upload. Arduino CLI must already be installed; the prerequisites button
 can install the selected core and libraries with explicit confirmation.
 R4 Wi-Fi settings (SSID/password, unique board name, target IP/hostname, TCP

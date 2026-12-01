@@ -1071,6 +1071,9 @@ class ControlCenter(QWidget):
         self.run_command(sys.executable, args, self.doctor_view)
 
     def open_legacy(self):
+        if self.update_busy or self.flash_panel.busy:
+            QMessageBox.warning(self, "Legacy Control Center", "Finish the current update or board operation first.")
+            return
         path = ROOT / "UniversalMonitorControlCenter.sh"
         try:
             subprocess.Popen([str(path)], cwd=ROOT, start_new_session=True)
