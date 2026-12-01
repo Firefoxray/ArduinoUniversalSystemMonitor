@@ -270,3 +270,14 @@ restored on failure too. Java and stable main remain unchanged. Qt adds persiste
 light/dark themes, hover navigation, a default icon plus local image override,
 and bounded, filterable application/flash/journal logs. No log-follow polling or
 privilege escalation for journal reading. Hardware testing is still required.
+
+### Linux service authorization
+
+Default authorization tries noninteractive sudo first, then opens a real terminal
+(Konsole, GNOME Terminal, Xfce Terminal or xterm) so sudo/PAM can prompt for
+fingerprint or password. Desktop PolicyKit and the session-password approach
+remain optional alternatives. Selection is local and persistent; passwords
+are never stored by the interactive modes. Actual systemd state is checked
+before advancing from pause to upload or reporting service restoration, since
+terminal exit codes may not reflect the child result. No PAM/sudoers edits,
+no privileged flashing, and no automatic retry after an interactive failure.

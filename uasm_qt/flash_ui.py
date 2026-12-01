@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QCheckBox, QLineEdit, QSpinBox, QPushButton, QPlainTextEdit, QMessageBox, QInputDialog,
 )
 from .backend import service_state
+from .service_auth import terminal_command, service_command, service_reached
 from .flash import (
     Board, Settings, FlashError, StagedFlash, boards, find_cli,
     validate_board, validate_settings, prerequisite_commands,
@@ -81,8 +82,16 @@ class FlashPanel(QWidget):
         form.addRow(self.touch)
         self.start_after_flash = QCheckBox("Start monitor after successful flash")
         self.start_after_flash.setChecked(True)
+        self.auth_mode = QComboBox()
+        self.auth_mode.addItems(["Interactive sudo (fingerprint / password)", "Desktop authentication (PolicyKit)", "Session password"])
+        saved_auth = self.preferences.value("service/auth_mode", self.auth_mode.itemText(0))
+        if self.auth_mode.findText(saved_auth) >= 0:
+            self.auth_mode.setCurrentText(saved_auth)
+        self.auth_mode.currentTextChanged.connect(lambda value: self.preferences.setValue("service/auth_mode", value))
+        self.auth_mode.setToolTip("Interactive sudo opens a terminal so PAM can request a fingerprint or password. No authentication policy is changed.")
         if sys.platform == "linux":
             form.addRow(self.start_after_flash)
+            form.addRow("Service authorization", self.auth_mode)
         self.wifi = QCheckBox("Enable Wi-Fi in firmware")
         self.wifi.setToolTip("Unchecked: USB-only firmware. This does not clear EEPROM pairing.")
         form.addRow(self.wifi)
@@ -323,13 +332,35 @@ class FlashPanel(QWidget):
             return
         self.service_verb = verb
         self.service_auth_attempted = False
-        self.process.start(sudo, ["-n", systemctl, verb, "arduino-monitor.service"])
+        self.service_auth_interactive = False
+        self.process.start(sudo, ["-n", *service_command(verb)])
 
     def retry_service_auth(self):
         if self.service_auth_attempted:
-            self.sudo_password = None
+            if self.auth_mode.currentIndex() == 2:
+                self.sudo_password = None
             return False
         self.service_auth_attempted = True
+        mode = self.auth_mode.currentIndex()
+        if mode == 0:
+            command = terminal_command(self.service_verb)
+            if not command:
+                self.log.appendPlainText("No supported terminal found. Select desktop authentication or manage the service manually.")
+                return False
+            program, arguments = command
+            self.service_auth_interactive = True
+            self.status.setText("Authorize in the terminal: scan your fingerprint or enter your password.")
+            self.activity.emit("Service · waiting for interactive sudo authorization")
+            self.process.start(program, arguments)
+            return True
+        if mode == 1:
+            pkexec = shutil.which("pkexec")
+            if not pkexec:
+                self.log.appendPlainText("PolicyKit executable not found. Choose interactive sudo.")
+                return False
+            self.status.setText("Authorize the service action in the desktop authentication dialog.")
+            self.process.start(pkexec, service_command(self.service_verb))
+            return True
         if self.sudo_password is None:
             password, ok = QInputDialog.getText(
                 self, "Authorize local service",
@@ -339,7 +370,7 @@ class FlashPanel(QWidget):
             if not ok:
                 return False
             self.sudo_password = password
-        self.process.start("/usr/bin/sudo", ["-S", "-p", "", "/usr/bin/systemctl", self.service_verb, "arduino-monitor.service"])
+        self.process.start("/usr/bin/sudo", ["-S", "-p", "", *service_command(self.service_verb)])
         # QProcess buffers writes until the child starts. Never log or persist it.
         self.process.write((self.sudo_password + "\n").encode("utf-8"))
         self.process.closeWriteChannel()
@@ -415,14 +446,21 @@ class FlashPanel(QWidget):
         if not self.busy:
             return
         service_phase = self.phase in ("service", "pause", "restore")
-        if code != 0 or exit_status != QProcess.ExitStatus.NormalExit:
+        # Some terminal emulators do not propagate the child exit code. Verify
+        # the real systemd state before claiming a service operation succeeded.
+        active = service_state()[0] if service_phase else ""
+        reached = service_reached(self.service_verb, active) if service_phase else False
+        failed = (not reached) if service_phase else (code != 0 or exit_status != QProcess.ExitStatus.NormalExit)
+        if service_phase:
+            self.log.appendPlainText(f"Monitor state: {active} (authorization command exit {code})")
+        if failed:
             if service_phase and self.retry_service_auth():
                 return
             if self.phase == "restore":
                 self.status.setText(self.operation_result + "\nMonitor restart failed; start it manually.")
                 self.finish_session()
                 return
-            self.status.setText(f"{self.phase.capitalize()} failed ({code}). Review output.")
+            self.status.setText(f"{self.phase.capitalize()} failed ({code}). " + (f"Monitor state: {active}. " if service_phase else "") + "Review output.")
             # If a stop actually succeeded despite an error, do not leave it stopped.
             if self.phase == "pause" and service_state()[0] == "inactive":
                 self.restore_service = True
