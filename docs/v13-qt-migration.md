@@ -254,3 +254,19 @@ use fixed sudo/systemctl paths and a fixed unit; sudo authorization first uses
 noninteractive sudo, then an optional password retained only in process memory
 until forgotten or the app exits. No plaintext credential file is used. Windows
 sender still needs to be stopped explicitly. No hardware verification yet.
+
+### Display compatibility and UI refinements
+
+HX8357D now defaults to non-inverted output, with a manual inversion override.
+R4 touch can be disabled; HX uses bounded raw pressure plus stable press and
+release timing; RM retains its getTouch API with debouncing. Remember the last
+successfully uploaded screen settings per board USB serial using local QSettings.
+This is remembered selection, not automatic LCD hardware identification: the
+vendor library exposes no supported read-ID API, and moving a shield to a new
+board requires checking the selected driver. Successful upload does not prove
+that the physical screen works. Linux starts the service after successful flash
+if the explicit option is checked (default); a previously active service is
+restored on failure too. Java and stable main remain unchanged. Qt adds persistent
+light/dark themes, hover navigation, a default icon plus local image override,
+and bounded, filterable application/flash/journal logs. No log-follow polling or
+privilege escalation for journal reading. Hardware testing is still required.

@@ -161,7 +161,22 @@ const bool PAGE_ENABLED[TOTAL_PAGES] = {
 };
 
 int currentPage = 0;
+#ifndef UASM_TOUCH_ENABLED
+#define UASM_TOUCH_ENABLED 1
+#endif
+#ifndef UASM_TFT_INVERT
+#if defined(UASM_TFT_HX8357D) && UASM_TFT_HX8357D
+#define UASM_TFT_INVERT 0
+#else
+#define UASM_TFT_INVERT -1
+#endif
+#endif
 bool touchHeld = false;
+unsigned long touchSampleAt = 0;
+unsigned long touchChangedAt = 0;
+bool touchCandidate = false;
+bool touchArmed = false;
+int lastRawX = 0, lastRawY = 0;
 unsigned long lastTouchTime = 0;
 const unsigned long touchDebounceMs = 350;
 unsigned long lastScreenUpdate = 0;
@@ -1152,11 +1167,36 @@ void updateCurrentPage() {
 }
 
 void handleTouch() {
-  int x, y;
+#if UASM_TOUCH_ENABLED
+  unsigned long now = millis();
+  if (now - touchSampleAt < 25) return;
+  touchSampleAt = now;
+  int x = 0, y = 0;
+#if defined(UASM_TFT_HX8357D) && UASM_TFT_HX8357D
+  int z;
+  tft.readTouchRaw(x, y, z);
+  // Reject weak pressure and rail values from the resistive ADC.
+  bool pressed = z >= 100 && z <= 1000 && x > 60 && x < 960 && y > 60 && y < 960;
+#else
   bool pressed = tft.getTouch(x, y);
-  if (pressed && !touchHeld && millis() - lastTouchTime > touchDebounceMs) {
+#endif
+  if (pressed != touchCandidate ||
+      (pressed && (abs(x - lastRawX) > 50 || abs(y - lastRawY) > 50))) {
+    touchCandidate = pressed;
+    touchChangedAt = now;
+    lastRawX = x;
+    lastRawY = y;
+    return;
+  }
+  if (!pressed && now - touchChangedAt >= 120) {
+    touchHeld = false;
+    touchArmed = true;
+  }
+  if (pressed && touchArmed && !touchHeld && now - touchChangedAt >= 100 &&
+      now - lastTouchTime > touchDebounceMs) {
     touchHeld = true;
-    lastTouchTime = millis();
+    touchArmed = false;
+    lastTouchTime = now;
     currentPage = nextEnabledPage(currentPage);
     if (!PAGE_ENABLED[currentPage]) currentPage = firstEnabledPage();
     drawCurrentLayout();
@@ -1164,7 +1204,7 @@ void handleTouch() {
     screenDirty = false;
     lastScreenUpdate = millis();
   }
-  if (!pressed) touchHeld = false;
+#endif
 }
 
 bool splitFields(String s, String out[], int expectedCount) {
@@ -1437,6 +1477,9 @@ void setup() {
   tft.begin();
   Serial.println("BOOT: TFT initialized");
   tft.setRotation(DISPLAY_ROTATION_VALUE);
+#if UASM_TFT_INVERT >= 0
+  tft.invertDisplay(UASM_TFT_INVERT != 0);
+#endif
   tft.setTouchCalibration(LEFT_X, RIGHT_X, TOP_Y, BOT_Y);
   tft.fillScreen(BLACK);
   tft.setTextColor(WHITE);

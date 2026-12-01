@@ -9,12 +9,12 @@ from datetime import datetime
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 
-from PySide6.QtCore import QObject, QPointF, QRectF, Qt, QProcess, QThread, QTimer, Signal
-from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtCore import QObject, QPointF, QRectF, Qt, QProcess, QSettings, QThread, QTimer, Signal
+from PySide6.QtGui import QColor, QIcon, QPainter, QPen
 from PySide6.QtNetwork import QAbstractSocket, QTcpSocket
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel,
-    QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QProgressBar, QScrollArea,
+    QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QProgressBar, QScrollArea, QFileDialog,
     QSpinBox, QStackedWidget, QTableWidget, QTableWidgetItem,
     QVBoxLayout, QWidget,
 )
@@ -47,11 +47,15 @@ QPushButton:hover { background: #46535e; }
 QPushButton#primary { background: #596d7d; border-color: #8297a7; font-weight: 700; }
 QPushButton#primary:hover { background: #6d8395; }
 QPushButton#nav { background: transparent; border: none; text-align: left; padding: 11px; }
+QPushButton#nav:hover { background: #34434f; border-left: 3px solid #7794a7; color: #ffffff; }
 QPushButton#nav:checked { background: #3b4752; border-left: 3px solid #a9becd; }
-QLineEdit, QSpinBox, QPlainTextEdit, QTableWidget {
+QPushButton#nav:checked:hover { background: #46596a; border-left: 3px solid #b8d3e4; }
+QPushButton#nav:focus { border: 1px solid #8297a7; }
+QLineEdit, QSpinBox, QComboBox, QPlainTextEdit, QTableWidget {
  background: #1c2228; border: 1px solid #46515a; border-radius: 5px; padding: 6px;
  selection-background-color: #516577;
 }
+QComboBox QAbstractItemView { background: #1c2228; selection-background-color: #516577; }
 QHeaderView::section { background: #323b44; color: #e1e6eb; padding: 7px; border: none; }
 QTableWidget { gridline-color: #343d45; alternate-background-color: #242c33; }
 QScrollArea { border: none; }
@@ -60,6 +64,40 @@ QProgressBar::chunk { background: #91a9b8; border-radius: 4px; }
 """
 
 
+
+LIGHT_STYLE = STYLE  # Derive the same geometry, with a light palette.
+for old, new in {
+    "#181c20":"#f3f5f7", "#e4e8eb":"#222c36", "#353d45":"#e0e6eb",
+    "#edf1f4":"#243444", "#667580":"#9baab6", "#879099":"#87919b",
+    "#292e33":"#e5e9ed", "#3a4148":"#c8d0d7", "#20252b":"#e5eaf0",
+    "#3a424a":"#c4cfd8", "#242a30":"#ffffff", "#3c454e":"#c5d0d9",
+    "#aeb8c1":"#52616f", "#f4f5f6":"#182633", "#353e47":"#dce4eb",
+    "#505b65":"#abbac6", "#46535e":"#c9d9e5", "#596d7d":"#adc2d3",
+    "#8297a7":"#718da1", "#6d8395":"#9bb4c8", "#34434f":"#c9dce9",
+    "#7794a7":"#668aa4", "#ffffff":"#ffffff", "#3b4752":"#c2d5e3",
+    "#a9becd":"#607f98", "#46596a":"#b4cddd", "#b8d3e4":"#507693",
+    "#1c2228":"#ffffff", "#46515a":"#b3c2ce", "#516577":"#b9d5ea",
+    "#323b44":"#d9e3eb", "#e1e6eb":"#263644", "#343d45":"#d1dce4",
+    "#242c33":"#eef3f7", "#91a9b8":"#688da8",
+}.items():
+    LIGHT_STYLE = LIGHT_STYLE.replace(old, new)
+LIGHT_STYLE = LIGHT_STYLE.replace("color: #ffffff; }", "color: #182633; }")
+
+def preferences():
+    return QSettings("RayCo", "UASM-Qt")
+
+def apply_theme(app, theme):
+    app.setProperty("uasm_theme", theme)
+    app.setStyleSheet(LIGHT_STYLE if theme == "light" else STYLE)
+
+def apply_icon(app):
+    selected = preferences().value("appearance/icon", "")
+    icon = QIcon(selected) if selected else QIcon()
+    if icon.isNull():
+        icon = QIcon(str(ROOT / "uasm_qt" / "uasm.svg"))
+    app.setWindowIcon(icon)
+    for widget in app.topLevelWidgets():
+        widget.setWindowIcon(icon)
 
 def text(content, muted=False):
     widget = QLabel(content)
@@ -176,14 +214,16 @@ class History(QWidget):
         area = QRectF(self.rect()).adjusted(36, 12, -10, -22)
         if area.width() <= 0 or area.height() <= 0:
             return
-        painter.setPen(QPen(QColor("#45505a"), 1))
+        light = QApplication.instance().property("uasm_theme") == "light"
+        grid_color = "#c1cdd6" if light else "#45505a"
+        painter.setPen(QPen(QColor(grid_color), 1))
         for i in range(5):
             y = area.top() + area.height() * i / 4
             painter.drawLine(QPointF(area.left(), y), QPointF(area.right(), y))
-            painter.setPen(QColor("#a5b1ba"))
+            painter.setPen(QColor("#536473" if light else "#a5b1ba"))
             painter.drawText(QPointF(1, y + 4), f"{100 - i * 25:>3}")
-            painter.setPen(QPen(QColor("#45505a"), 1))
-        for samples, color in ((self.cpu, "#b5c6d1"), (self.gpu, "#c2ae87")):
+            painter.setPen(QPen(QColor(grid_color), 1))
+        for samples, color in ((self.cpu, "#426a89" if light else "#b5c6d1"), (self.gpu, "#90682b" if light else "#c2ae87")):
             values = list(samples)
             if len(values) < 2:
                 continue
@@ -348,6 +388,9 @@ class ControlCenter(QWidget):
         self.update_busy = False
         self.last_sender_state = None
         self.last_usb_ports = None
+        self.log_entries = deque(maxlen=2500)
+        self.journal_entries = []
+        self.journal_process = None
         self.sender = SenderControl(ROOT, self) if sys.platform == "win32" else None
         self.setWindowTitle("UASM • Qt Control Center (v13 Preview)")
         self.resize(1110, 750)
@@ -384,6 +427,10 @@ class ControlCenter(QWidget):
             nav_layout.addWidget(nav)
             self.stack.addWidget(builder())
         nav_layout.addStretch()
+        self.theme_button = action("Switch theme", self.toggle_theme, tip="Toggle light/dark appearance for both Qt windows.")
+        nav_layout.addWidget(self.theme_button)
+        nav_layout.addWidget(action("Change app icon", self.choose_icon, tip="Select a local PNG, SVG or ICO image; cancel to keep the current icon."))
+        nav_layout.addWidget(action("Reset app icon", self.reset_icon))
         nav_layout.addWidget(text("Qt v13.0-dev", muted=True))
         try:
             build = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True, text=True, timeout=1).stdout.strip()
@@ -425,8 +472,60 @@ class ControlCenter(QWidget):
         self.footer.setText(f"Telemetry error: {error}")
         self.app_log(f"Telemetry error: {error}")
 
+    def toggle_theme(self):
+        app = QApplication.instance()
+        theme = "dark" if app.property("uasm_theme") == "light" else "light"
+        preferences().setValue("appearance/theme", theme)
+        apply_theme(app, theme)
+
+    def choose_icon(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Choose UASM icon", "", "Images (*.png *.svg *.ico *.jpg)")
+        if path:
+            if QIcon(path).isNull():
+                QMessageBox.warning(self, "Icon", "Could not load the selected image.")
+                return
+            preferences().setValue("appearance/icon", path)
+            apply_icon(QApplication.instance())
+
+    def reset_icon(self):
+        preferences().remove("appearance/icon")
+        apply_icon(QApplication.instance())
+
+    @staticmethod
+    def log_matches(line, category, query):
+        lower = line.casefold()
+        terms = {
+            "USB / serial": ("usb", "serial", "ttyacm", "ttyusb", "com port"),
+            "Wi-Fi / pairing": ("wifi", "wi-fi", "discovery", "pair", "udp", "tcp"),
+            "Service": ("service", "systemd", "systemctl"),
+            "Flash": ("flash", "upload", "compile", "arduino-cli"),
+            "Errors / warnings": ("error", "warn", "failed", "reject", "timeout", "traceback", "unavailable", "blocked"),
+            "Updates": ("update", "git", "up to date"),
+        }
+        return (category == "All" or any(term in lower for term in terms.get(category, ()))) and query.casefold() in lower
+
     def app_log(self, message):
-        self.log_view.appendPlainText(f"[{datetime.now():%H:%M:%S}] {message}")
+        line = f"[{datetime.now():%H:%M:%S}] {message}"
+        self.log_entries.append(line)
+        if self.log_source.currentText() == "Application" and self.log_matches(line, self.log_filter.currentText(), self.log_search.text()):
+            self.log_view.appendPlainText(line)
+
+    def render_logs(self, *_):
+        lines = self.log_entries if self.log_source.currentText() == "Application" else self.journal_entries
+        category, query = self.log_filter.currentText(), self.log_search.text()
+        self.log_view.setPlainText("\n".join(line for line in lines if self.log_matches(line, category, query)))
+
+    def log_source_changed(self, *_):
+        self.render_logs()
+        if self.log_source.currentText() == "Linux service":
+            self.refresh_logs()
+
+    def clear_logs(self):
+        if self.log_source.currentText() == "Application":
+            self.log_entries.clear()
+        else:
+            self.journal_entries.clear()
+        self.render_logs()
 
     def check_updates(self):
         self.launch_update_worker()
@@ -669,22 +768,45 @@ class ControlCenter(QWidget):
         return scroll(body)
 
     def logs(self):
-        body, layout = page("Logs", "Application activity and sender output.")
+        body, layout = page("Logs", "Application, firmware and local service diagnostics.")
         row = QHBoxLayout()
-        row.addWidget(action("Clear", lambda: self.log_view.clear()))
-        row.addWidget(action("Copy", lambda: QApplication.clipboard().setText(self.log_view.toPlainText())))
+        self.log_source = QComboBox()
+        self.log_source.addItem("Application")
         if sys.platform == "linux":
-            row.addWidget(action("Fetch service logs", self.refresh_logs))
-        row.addStretch()
+            self.log_source.addItem("Linux service")
+        row.addWidget(self.log_source)
+        self.log_filter = QComboBox()
+        self.log_filter.addItems(["All", "USB / serial", "Wi-Fi / pairing", "Service", "Flash", "Errors / warnings", "Updates"])
+        row.addWidget(self.log_filter)
+        self.log_search = QLineEdit()
+        self.log_search.setPlaceholderText("Filter text…")
+        row.addWidget(self.log_search, 1)
+        row.addWidget(action("Clear view", self.clear_logs, tip="Clear the local view only; does not delete the journal."))
+        row.addWidget(action("Copy", lambda: QApplication.clipboard().setText(self.log_view.toPlainText())))
         layout.addLayout(row)
+        if sys.platform == "linux":
+            journal_row = QHBoxLayout()
+            self.log_count = QComboBox()
+            self.log_count.addItems(["250", "1000", "2500"])
+            self.log_count.setCurrentText("1000")
+            self.log_count.setToolTip("Maximum number of journal lines to retrieve.")
+            journal_row.addWidget(text("Journal lines"))
+            journal_row.addWidget(self.log_count)
+            self.log_boot = QCheckBox("Current boot only")
+            self.log_boot.setChecked(True)
+            journal_row.addWidget(self.log_boot)
+            journal_row.addWidget(action("Fetch service logs", self.refresh_logs))
+            journal_row.addStretch()
+            layout.addLayout(journal_row)
+        self.log_status = text("", muted=True)
+        layout.addWidget(self.log_status)
         self.log_view = QPlainTextEdit()
         self.log_view.setReadOnly(True)
-        self.log_view.setMaximumBlockCount(600)
+        self.log_view.setMaximumBlockCount(2500)
         layout.addWidget(self.log_view, 1)
-        if sys.platform == "linux":
-            self.service_log_view = QPlainTextEdit()
-            self.service_log_view.setReadOnly(True)
-            layout.addWidget(self.service_log_view, 1)
+        self.log_source.currentIndexChanged.connect(self.log_source_changed)
+        self.log_filter.currentIndexChanged.connect(self.render_logs)
+        self.log_search.textChanged.connect(self.render_logs)
         return body
 
     def diagnostics(self):
@@ -699,6 +821,7 @@ class ControlCenter(QWidget):
     def board_management(self):
         self.flash_panel = FlashPanel(ROOT, self.flash_blocker)
         self.flash_panel.busy_changed.connect(self.flash_busy_changed)
+        self.flash_panel.activity.connect(self.app_log)
         return scroll(self.flash_panel)
 
     def flash_blocker(self):
@@ -1065,7 +1188,32 @@ class ControlCenter(QWidget):
         process.start()
 
     def refresh_logs(self):
-        self.run_command("journalctl", ["--no-pager", "-n", "120", "-u", "arduino-monitor.service"], self.service_log_view)
+        if sys.platform != "linux" or self.journal_process is not None:
+            return
+        args = ["--no-pager", "--output=short-precise", "-n", self.log_count.currentText(), "-u", "arduino-monitor.service"]
+        if self.log_boot.isChecked():
+            args.append("-b")
+        process = QProcess(self)
+        self.journal_process = process
+        process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
+        self.log_status.setText("Reading service journal…")
+        self.log_source.blockSignals(True)
+        self.log_source.setCurrentText("Linux service")
+        self.log_source.blockSignals(False)
+        def done(code, _status):
+            self.journal_entries = bytes(process.readAllStandardOutput()).decode(errors="replace").splitlines()[-2500:]
+            self.log_status.setText(f"{len(self.journal_entries)} journal lines · exit {code}. Permissions may limit results.")
+            self.journal_process = None
+            self.render_logs()
+            process.deleteLater()
+        def failed(error):
+            if error == QProcess.ProcessError.FailedToStart:
+                self.log_status.setText(process.errorString())
+                self.journal_process = None
+                process.deleteLater()
+        process.finished.connect(done)
+        process.errorOccurred.connect(failed)
+        process.start("journalctl", args)
 
     def run_diagnostics(self):
         self.app_log("Running diagnostics")
@@ -1097,7 +1245,10 @@ def main(argv=None):
     args = parser.parse_args(argv)
     application = QApplication(sys.argv[:1])
     application.setStyle("Fusion")
-    application.setStyleSheet(STYLE)
+    application.setApplicationName("UASM Qt Control Center")
+    application.setDesktopFileName("uasm-qt")
+    apply_theme(application, preferences().value("appearance/theme", "dark"))
+    apply_icon(application)
     hub = Hub()
     window = DesktopMonitor(hub) if args.dashboard_only else ControlCenter(hub)
     window.show()

@@ -4,7 +4,7 @@ from __future__ import annotations
 import sys
 import socket
 import shutil
-from PySide6.QtCore import QProcess, Signal
+from PySide6.QtCore import QProcess, QSettings, Signal
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QFormLayout, QLabel, QComboBox,
     QCheckBox, QLineEdit, QSpinBox, QPushButton, QPlainTextEdit, QMessageBox, QInputDialog,
@@ -18,6 +18,7 @@ from .flash import (
 
 class FlashPanel(QWidget):
     busy_changed = Signal(bool)
+    activity = Signal(str)
 
     def __init__(self, root, can_upload, parent=None):
         super().__init__(parent)
@@ -38,6 +39,8 @@ class FlashPanel(QWidget):
         self.busy = False
         self.restore_service = False
         self.operation_result = ""
+        self.preferences = QSettings("RayCo", "UASM-Qt")
+        self.flash_settings = None
         self.sudo_password = None  # Session memory only; never written to disk.
         layout = QVBoxLayout(self)
         heading = QLabel("Board management")
@@ -67,6 +70,19 @@ class FlashPanel(QWidget):
         self.driver.addItems(["RM68140", "HX8357D"])
         self.driver.setToolTip("Match the driver IC on the TFT packaging. A wrong driver can leave a white screen.")
         form.addRow("R4 TFT driver", self.driver)
+        self.inversion = QComboBox()
+        for label, value in (("Driver default (HX: normal)", -1), ("Normal colors", 0), ("Invert colors", 1)):
+            self.inversion.addItem(label, value)
+        self.inversion.setToolTip("Try the opposite setting if black appears white and colors are reversed.")
+        form.addRow("R4 colors", self.inversion)
+        self.touch = QCheckBox("Enable touchscreen page switching")
+        self.touch.setChecked(True)
+        self.touch.setToolTip("Disable touch on damaged or noisy resistive panels.")
+        form.addRow(self.touch)
+        self.start_after_flash = QCheckBox("Start monitor after successful flash")
+        self.start_after_flash.setChecked(True)
+        if sys.platform == "linux":
+            form.addRow(self.start_after_flash)
         self.wifi = QCheckBox("Enable Wi-Fi in firmware")
         self.wifi.setToolTip("Unchecked: USB-only firmware. This does not clear EEPROM pairing.")
         form.addRow(self.wifi)
@@ -102,7 +118,7 @@ class FlashPanel(QWidget):
         self.setup.clicked.connect(self.install_prerequisites)
         self.compile = QPushButton("Compile only")
         self.compile.clicked.connect(lambda: self.begin(False))
-        self.upload = QPushButton("Compile & flash")
+        self.upload = QPushButton("Compile && flash")
         self.upload.setObjectName("primary")
         self.upload.clicked.connect(lambda: self.begin(True))
         for button in (self.setup, self.compile, self.upload):
@@ -160,12 +176,37 @@ class FlashPanel(QWidget):
         self.screen.addItems(["3.5"] if r4 else ["2.8", "3.5"])
         self.screen.setCurrentText(old if old in ["2.8", "3.5"] and not r4 else "3.5")
         self.driver.setEnabled(r4)
-        if not r4:
-            self.driver.setCurrentIndex(0)
+        self.inversion.setEnabled(r4)
+        self.touch.setEnabled(r4)
+        self.driver.setCurrentIndex(0)
+        self.inversion.setCurrentIndex(0)
+        self.touch.setChecked(True)
+        self.rotation.setCurrentIndex(0)
+        if board and board.serial:
+            key = self.board_key(board)
+            saved_driver = self.preferences.value(key + "/driver", "RM68140")
+            if r4 and saved_driver in ("RM68140", "HX8357D"):
+                self.driver.setCurrentText(saved_driver)
+                self.inversion.setCurrentIndex(max(0, self.inversion.findData(self.preferences.value(key + "/inversion", -1, type=int))))
+                self.touch.setChecked(self.preferences.value(key + "/touch", True, type=bool))
+            self.rotation.setCurrentIndex(max(0, self.rotation.findData(self.preferences.value(key + "/rotation", 1, type=int))))
+            if not r4 and self.preferences.value(key + "/screen", "3.5") in ("2.8", "3.5"):
+                self.screen.setCurrentText(self.preferences.value(key + "/screen", "3.5"))
         self.wifi.setEnabled(r4)
         if not r4:
             self.wifi.setChecked(False)
         self.set_buttons()
+
+    @staticmethod
+    def board_key(board):
+        return f"boards/{board.family}/{board.serial.encode('utf-8').hex()}"
+
+    def remember_flash(self):
+        if self.selected and self.selected.serial and self.flash_settings:
+            key = self.board_key(self.selected)
+            for name in ("driver", "inversion", "touch", "rotation", "screen"):
+                self.preferences.setValue(key + "/" + name, getattr(self.flash_settings, name))
+            self.preferences.sync()
 
     def set_buttons(self):
         enabled = bool(self.board.currentData()) and not self.busy and bool(find_cli())
@@ -180,7 +221,8 @@ class FlashPanel(QWidget):
         return Settings(board.family, self.screen.currentText(), self.rotation.currentData(),
                         self.wifi.isChecked(), self.ssid.text(), self.password.text(),
                         self.name.text().strip(), self.target_ip.text().strip(),
-                        self.target_name.text().strip(), self.port.value(), self.driver.currentText())
+                        self.target_name.text().strip(), self.port.value(), self.driver.currentText(),
+                        self.inversion.currentData(), self.touch.isChecked())
 
     def require_upload_ready(self, check_service=True):
         validate_board(self.selected)
@@ -217,6 +259,7 @@ class FlashPanel(QWidget):
                 if answer != QMessageBox.StandardButton.Yes:
                     return
             self.secret = settings.password if settings.wifi else ""
+            self.flash_settings = settings
             self.stage = StagedFlash(self.root, settings)
             self.upload_after_compile = upload
             self.log.clear()
@@ -268,6 +311,7 @@ class FlashPanel(QWidget):
         self.phase = phase
         self.status.setText(f"Requesting service {verb}…")
         self.log.appendPlainText(f"> systemctl {verb} arduino-monitor.service")
+        self.activity.emit(f"Service · {verb} requested ({phase})")
         # Use only fixed system executables and a fixed unit. Try cached sudo /
         # scoped sudoers policy first; if unavailable, use a session-only secret.
         sudo = "/usr/bin/sudo"
@@ -341,11 +385,12 @@ class FlashPanel(QWidget):
         cli = find_cli()
         if not cli:
             self.status.setText("Arduino CLI not found.")
-            self.finish_session()
+            self.complete_operation()
             return
         self.phase = phase
         self.status.setText({"compile": "Compiling…", "upload": "Uploading firmware — do not unplug", "setup": "Installing prerequisites…"}[phase])
         self.log.appendPlainText(f"> arduino-cli {args[0]} ({phase})")
+        self.activity.emit(f"Flash · starting {phase}")
         self.process.start(cli, args)
 
     def read_output(self, flush=False):
@@ -361,7 +406,9 @@ class FlashPanel(QWidget):
                 line = "[Wi-Fi credential line omitted]"
             elif self.secret:
                 line = line.replace(self.secret, "[password]")
-            self.log.appendPlainText(line.rstrip("\r"))
+            clean = line.rstrip("\r")
+            self.log.appendPlainText(clean)
+            self.activity.emit(f"Flash · {self.phase}: {clean}")
 
     def finished(self, code, exit_status):
         self.read_output(True)
@@ -392,6 +439,10 @@ class FlashPanel(QWidget):
         elif self.phase == "compile" and self.upload_after_compile:
             self.prepare_upload()
         else:
+            if self.phase == "upload":
+                self.remember_flash()
+                if sys.platform == "linux" and self.start_after_flash.isChecked():
+                    self.restore_service = True
             self.status.setText({"compile": "Compilation succeeded; no firmware uploaded.",
                                  "upload": "Upload succeeded. Check the physical display.",
                                  "setup": "Arduino prerequisites installed.",
@@ -407,6 +458,8 @@ class FlashPanel(QWidget):
             self.complete_operation()
 
     def finish_session(self):
+        self.activity.emit(self.status.text())
+        self.flash_settings = None
         if self.stage:
             self.stage.close()
             self.stage = None

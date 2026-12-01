@@ -90,6 +90,8 @@ class Settings:
     target_name: str = ""
     tcp_port: int = 5000
     driver: str = "RM68140"
+    inversion: int = -1
+    touch: bool = True
 
 
 def validate_settings(settings):
@@ -97,6 +99,8 @@ def validate_settings(settings):
         raise FlashError("Unsupported board/screen combination.")
     if settings.driver not in ("RM68140", "HX8357D") or (settings.driver == "HX8357D" and settings.family != "UNO R4 WiFi"):
         raise FlashError("Unsupported TFT driver for this board.")
+    if settings.inversion not in (-1, 0, 1):
+        raise FlashError("Invalid color inversion setting.")
     if settings.rotation not in (1, 3):
         raise FlashError("Orientation must be Normal or Flipped.")
     if settings.wifi and settings.family != "UNO R4 WiFi":
@@ -156,7 +160,9 @@ class StagedFlash:
             self.output.mkdir()
             (self.sketch / "display_config.local.h").write_text(
                 f"#pragma once\n#define DISPLAY_ROTATION_VALUE {settings.rotation}\n"
-                + ("#define UASM_TFT_HX8357D 1\n" if settings.driver == "HX8357D" else ""), encoding="utf-8")
+                + ("#define UASM_TFT_HX8357D 1\n" if settings.driver == "HX8357D" else "")
+                + (f"#define UASM_TFT_INVERT {settings.inversion}\n" if settings.inversion >= 0 else "")
+                + f"#define UASM_TOUCH_ENABLED {int(settings.touch)}\n", encoding="utf-8")
             if settings.family == "UNO R4 WiFi":
                 path = self.sketch / "wifi_config.local.h"
                 path.write_text(wifi_header(settings), encoding="utf-8")
