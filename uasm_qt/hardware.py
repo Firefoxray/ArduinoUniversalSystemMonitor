@@ -7,6 +7,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 import shutil
+import json
+import re
+from functools import lru_cache
 import subprocess
 import time
 import psutil
@@ -118,8 +121,91 @@ def gpu_nvidia() -> GPU | None:
         return None
 
 
+def intel_busy(output):
+    """Use the newest complete engine object, not client or cumulative counters."""
+    if isinstance(output, bytes):
+        output = output.decode("utf-8", errors="replace")
+    decoder = json.JSONDecoder()
+    latest = None
+    for match in re.finditer(r'"engines"\s*:\s*', output or ""):
+        try:
+            engines, _ = decoder.raw_decode(output, match.end())
+        except ValueError:
+            continue
+        if not isinstance(engines, dict):
+            continue
+        values = [engine.get("busy") for engine in engines.values() if isinstance(engine, dict)]
+        valid = [v for v in values if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 100]
+        if valid:
+            latest = float(max(valid))
+    return latest
+
+
+@lru_cache(maxsize=8)
+def intel_name(pci):
+    if shutil.which("lspci"):
+        try:
+            result = subprocess.run(["lspci", "-s", pci], capture_output=True, text=True, timeout=0.5)
+            if result.returncode == 0 and ": " in result.stdout:
+                return result.stdout.strip().split(": ", 1)[1]
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    return "Intel Graphics"
+
+
+_intel_retry_after = {}
+
+
+def gpu_intel(drm_root: Path = Path("/sys/class/drm")) -> GPU | None:
+    cards = []
+    for card in drm_root.glob("card[0-9]*"):
+        if not card.name[4:].isdigit():
+            continue
+        try:
+            if (card / "device/vendor").read_text().strip().lower() == "0x8086":
+                cards.append(card)
+        except OSError:
+            continue
+    if not cards:
+        return None
+    card = max(cards, key=lambda c: _number(c / "device/boot_vga") or 0)
+    device = card / "device"
+    name = intel_name(device.resolve().name)
+    load = _number(device / "gpu_busy_percent")
+    source = f"Intel DRM · {card.name}"
+    if load is None or not 0 <= load <= 100:
+        load = None
+        cli = shutil.which("intel_gpu_top")
+        source = "Intel DRM · intel_gpu_top missing" if not cli else "Intel DRM · GPU counters unavailable"
+        if cli and time.monotonic() >= _intel_retry_after.get(str(card), 0):
+            try:
+                result = subprocess.run([cli, "-J", "-s", "250", "-d", f"drm:/dev/dri/{card.name}", "-o", "-"],
+                                        capture_output=True, timeout=1.2)
+                load = intel_busy(result.stdout)
+            except subprocess.TimeoutExpired as exc:
+                load = intel_busy(exc.stdout)
+            except OSError:
+                pass
+            if load is None:
+                _intel_retry_after[str(card)] = time.monotonic() + 30
+            else:
+                _intel_retry_after.pop(str(card), None)
+        if load is not None:
+            source = "intel_gpu_top · busiest engine"
+    temp = None
+    for path in sorted(device.glob("hwmon/hwmon*/temp1_input")):
+        value = _number(path)
+        if value is not None and 0 <= value <= 150000:
+            temp = value / 1000
+            break
+    # Iris uses shared memory; report only real dedicated local-memory counters.
+    return GPU(name=name, load=load, temperature=temp,
+               vram_used=_number(device / "mem_info_vram_used"),
+               vram_total=_number(device / "mem_info_vram_total"), source=source)
+
+
 def read_gpu() -> GPU:
-    return gpu_amd() or gpu_nvidia() or GPU()
+    return gpu_amd() or gpu_nvidia() or gpu_intel() or GPU()
 
 
 def top_processes(limit: int = 6) -> tuple[ProcessRow, ...]:

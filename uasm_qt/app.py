@@ -27,6 +27,7 @@ from .wifi import discover as discover_wifi, assignment
 from .sender import arduino_usb_ports
 from .sender_control import SenderControl
 from .updater import PreviewUpdater
+from .flash_ui import FlashPanel
 
 STYLE = """
 /* Neutral graphite theme with restrained silver/steel accents. */
@@ -279,7 +280,7 @@ class DesktopMonitor(QWidget):
         self.values["GPU"].setText("N/A" if data.gpu.load is None else f"{data.gpu.load:.0f}%")
         self.values["Memory"].setText(f"{data.ram:.0f}%")
         self.values["VRAM"].setText(
-            "N/A" if data.gpu.vram_total is None or not data.gpu.vram_total else
+            "N/A" if not data.gpu.vram_total or data.gpu.vram_used is None else
             f"{100 * (data.gpu.vram_used or 0) / data.gpu.vram_total:.0f}%"
         )
         self.values["CPU Temp"].setText("N/A" if data.temperature is None else f"{data.temperature:.0f} °C")
@@ -372,6 +373,7 @@ class ControlCenter(QWidget):
             ("Storage", self.storage),
             ("Logs", self.logs),
             ("Diagnostics", self.diagnostics),
+            ("Board management", self.board_management),
         ):
             index = self.stack.count()
             nav = QPushButton(title)
@@ -382,7 +384,12 @@ class ControlCenter(QWidget):
             nav_layout.addWidget(nav)
             self.stack.addWidget(builder())
         nav_layout.addStretch()
-        nav_layout.addWidget(text(f"Stable runtime: {version()}", muted=True))
+        nav_layout.addWidget(text("Qt v13.0-dev", muted=True))
+        try:
+            build = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True, text=True, timeout=1).stdout.strip()
+        except (OSError, subprocess.TimeoutExpired):
+            build = ""
+        nav_layout.addWidget(text(f"Build: {build or 'unknown'} · Legacy: {version()}", muted=True))
         root.addWidget(sidebar)
         container = QWidget()
         main = QVBoxLayout(container)
@@ -425,7 +432,7 @@ class ControlCenter(QWidget):
         self.launch_update_worker()
 
     def launch_update_worker(self, plan=None):
-        if self.update_busy:
+        if self.update_busy or self.flash_panel.busy:
             return
         self.update_busy = True
         self.update_button.setEnabled(False)
@@ -530,7 +537,7 @@ class ControlCenter(QWidget):
         row = QHBoxLayout()
         row.addWidget(action("Refresh", self.refresh_status))
         if sys.platform == "linux":
-            row.addWidget(action("Legacy Flash & Profiles", self.open_legacy))
+            row.addWidget(action("Legacy Flash && Profiles", self.open_legacy))
         row.addStretch()
         layout.addLayout(row)
         layout.addStretch()
@@ -539,6 +546,7 @@ class ControlCenter(QWidget):
     def devices(self):
         body, layout = page("Arduino Devices", "Detect local USB boards and discover R4 Wi-Fi devices without changing settings.")
         toolbar = QHBoxLayout()
+        toolbar.addWidget(action("Manage selected USB", self.manage_selected_usb, tip="Open board-specific flash and orientation controls."))
         toolbar.addWidget(action("Refresh USB", self.refresh_devices, tip="Enumerate serial devices without opening a port."))
         toolbar.addWidget(action("Scan Wi-Fi · UDP", self.scan_wifi, primary=True, tip="Discover compatible R4 boards on the local network without changing pairing."))
         toolbar.addStretch()
@@ -561,15 +569,18 @@ class ControlCenter(QWidget):
         self.wifi_table.verticalHeader().hide()
         self.wifi_table.setMaximumHeight(170)
         wifi_inner.addWidget(self.wifi_table)
+        if self.sender:
+            wifi_inner.addWidget(action("Select Wi-Fi target", self.select_wifi_target, tip="Select an assigned board on Overview; does not connect automatically."))
         wifi_inner.addWidget(action("Use selected Wi-Fi board in Connections", self.use_selected_wifi, tip="Fill the selected board’s host and port. Does not save, pair or connect."))
         help_tip(wifi_inner, "Found means the firmware replied to UDP discovery; active telemetry is not verified.")
         layout.addWidget(wifi_box)
         box, inner = card("Firmware & board page profiles")
+        inner.addWidget(action("Open board management", lambda: self.select(self.stack.count() - 1), primary=True))
         if sys.platform == "linux":
-            inner.addWidget(text("Use the existing Java interface while native Qt flashing, profile editing and TFT previews are being migrated."))
+            inner.addWidget(text("Java remains available for advanced profiles and TFT previews."))
             inner.addWidget(action("Open Legacy Control Center", self.open_legacy))
         else:
-            inner.addWidget(text("Windows sender controls are on Overview. Native flashing and page profiles are pending."))
+            inner.addWidget(text("Windows sender controls are on Overview. Advanced page profiles are pending."))
         layout.addWidget(box)
         layout.addStretch()
         QTimer.singleShot(300, self.refresh_devices)
@@ -685,12 +696,56 @@ class ControlCenter(QWidget):
         layout.addWidget(text(f"Repository: {ROOT}", muted=True))
         return body
 
+    def board_management(self):
+        self.flash_panel = FlashPanel(ROOT, self.flash_blocker)
+        self.flash_panel.busy_changed.connect(self.flash_busy_changed)
+        return scroll(self.flash_panel)
+
+    def flash_blocker(self):
+        if self.update_busy:
+            return "Wait for the update to finish."
+        if self.sender and self.sender.running:
+            return "Stop the Windows sender on Overview before flashing."
+        return ""
+
+    def flash_busy_changed(self, busy):
+        self.update_button.setEnabled(not busy and not self.update_busy)
+        if self.sender:
+            self.sync_sender_buttons()
+
+    def manage_selected_usb(self):
+        row = self.device_table.currentRow()
+        item = self.device_table.item(row, 0) if row >= 0 else None
+        if item is None:
+            self.device_label.setText("Select a USB board first.")
+            return
+        if not self.flash_panel.busy and self.flash_panel.select_port(item.text()):
+            self.select(self.stack.count() - 1)
+        else:
+            self.device_label.setText("Board not supported for native flashing, or a task is already running.")
+
+    def select_wifi_target(self):
+        row = self.wifi_table.currentRow()
+        if not 0 <= row < len(self.wifi_boards):
+            self.wifi_status.setText("Select a Wi-Fi board first.")
+            return
+        board = self.wifi_boards[row]
+        if assignment(board) != "This PC" or self.sender.running:
+            self.wifi_status.setText("Board must belong to this PC and the sender must be stopped.")
+            return
+        self.refresh_sender_ports()
+        index = self.sender_port.findData(f"wifi:{board.address}:{board.tcp_port}:{self.last_scan_port}")
+        if index >= 0:
+            self.sender_port.setCurrentIndex(index)
+            self.select(0)
+
     def update_stats(self, snapshot):
         self.metrics[0].setText(f"{snapshot.cpu:.0f}%")
         self.metrics[1].setText("N/A" if snapshot.gpu.load is None else f"{snapshot.gpu.load:.0f}%")
+        self.metrics[1].setToolTip(f"{snapshot.gpu.name} · {snapshot.gpu.source}")
         self.metrics[2].setText(f"{snapshot.ram:.0f}%")
         self.metrics[3].setText(
-            "N/A" if not snapshot.gpu.vram_total else
+            "N/A" if not snapshot.gpu.vram_total or snapshot.gpu.vram_used is None else
             f"{100 * (snapshot.gpu.vram_used or 0) / snapshot.gpu.vram_total:.0f}%"
         )
         self.metrics[4].setText(
@@ -734,7 +789,7 @@ class ControlCenter(QWidget):
         if not self.sender or not hasattr(self, "start_sender_button"):
             return
         selected = bool(self.sender_port.currentData())
-        self.start_sender_button.setEnabled(selected and not self.sender.running and not self.sender.stopping)
+        self.start_sender_button.setEnabled(selected and not self.sender.running and not self.sender.stopping and not getattr(getattr(self, "flash_panel", None), "busy", False) and not self.update_busy)
         self.stop_sender_button.setEnabled(self.sender.running and not self.sender.stopping)
         self.restart_sender_button.setEnabled(selected and self.sender.running and not self.sender.stopping)
         self.sender_port.setEnabled(not self.sender.running and not self.sender.stopping)
@@ -760,6 +815,8 @@ class ControlCenter(QWidget):
         self.app_log(line)
 
     def start_preview_sender(self):
+        if self.flash_panel.busy or self.update_busy:
+            return
         self.sender.start(self.sender_port.currentData())
 
     def restart_preview_sender(self):
@@ -873,7 +930,7 @@ class ControlCenter(QWidget):
         self.select(2)
 
     def closeEvent(self, event):
-        if self.update_busy:
+        if self.update_busy or self.flash_panel.busy:
             event.ignore()
             return
         if self.sender:

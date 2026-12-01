@@ -216,3 +216,27 @@ flashing or automatic selection of a different board. One target at a time;
 legacy Linux services remain untouched. Windows connection preferences are not
 yet an automatic transport policy. A successful TCP write does not confirm the
 physical display rendered the packet. Manual click-triggered updates only.
+
+## Native board management and Intel graphics (v13 preview)
+
+Board management stages one selected official UNO R4 WiFi, UNO R3 or Mega
+2560 sketch in a private temporary directory. R4 uses the existing 3.5-inch
+DIYables firmware; R3/Mega support the existing 2.8/3.5-inch variants. Choose
+Normal (1) or Flipped (3), compile only or compile and flash. To upload, connect
+only the intended board, stop the legacy Linux service manually or stop the
+Windows GUI sender, and close other serial tools. Restart telemetry manually
+after upload. Arduino CLI must already be installed; the prerequisites button
+can install the selected core and libraries with explicit confirmation.
+R4 Wi-Fi settings (SSID/password, unique board name, target IP/hostname, TCP
+port) are optional and default to USB-only. Reassignment uses an explicit new
+flashed target, not a pairing-reset command. Credentials are not saved by Qt;
+they exist in the temporary build and compiled firmware until cleanup. Existing
+custom local page headers are intentionally excluded: advanced profiles and
+legacy flashing remain available through Java. No automatic port-switch retry,
+no bulk upload, no background updates. Native flash has not been physically
+verified yet. On Linux Intel graphics use sysfs if available, otherwise bounded
+intel_gpu_top samples (busiest engine); unavailable/permission-blocked counters
+are N/A, with no root escalation or global perf settings changes. Iris shared
+RAM is not dedicated VRAM. Qt build version and Git revision are displayed
+separately from legacy v12.1; firmware version is unchanged. Multi-target
+Windows sender, full page profile editing, and remote page control remain open.
