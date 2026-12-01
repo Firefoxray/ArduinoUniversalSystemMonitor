@@ -1,4 +1,5 @@
 ## Unreleased
+- v13 development: native per-board Qt compile/upload, orientation and R4 Wi-Fi assignment configuration, Intel DRM/optional intel_gpu_top telemetry, and clearer Qt build identification. Legacy Java retained; stable runtime and firmware version unchanged.
 
 ## v12.1 - 2026-09-15
 - Promoted Arduino Universal System Monitor from the 12.0.x Beta line to stable `v12.1` across the shared `VERSION` source, README, Python/Java version consumers, and all generated Arduino firmware version headers.
