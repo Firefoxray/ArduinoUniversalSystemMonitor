@@ -281,3 +281,15 @@ are never stored by the interactive modes. Actual systemd state is checked
 before advancing from pause to upload or reporting service restoration, since
 terminal exit codes may not reflect the child result. No PAM/sudoers edits,
 no privileged flashing, and no automatic retry after an interactive failure.
+
+### HX8357D follow-up
+
+Physical testing confirmed the new controller displays telemetry, stable touch
+page switching and interactive Fedora fingerprint authorization. The panel
+initially rendered black with inversion on but later switched to white around
+the GPU page. The GPU layout has no independent color setting. For HX only,
+deselect the LCD before resistive touch sampling, restore idle bus levels,
+and reassert the selected inversion mode after touch reads and before/after
+page drawing. Use the manufacturer's inversion-on default for new HX builds;
+manual overrides still work. This is a targeted candidate fix, not yet a
+hardware-confirmed root cause. RM68140 rendering and stable main are unchanged.

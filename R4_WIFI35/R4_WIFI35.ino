@@ -166,7 +166,7 @@ int currentPage = 0;
 #endif
 #ifndef UASM_TFT_INVERT
 #if defined(UASM_TFT_HX8357D) && UASM_TFT_HX8357D
-#define UASM_TFT_INVERT 0
+#define UASM_TFT_INVERT 1
 #else
 #define UASM_TFT_INVERT -1
 #endif
@@ -1144,7 +1144,24 @@ void updateQbit() {
   tft.print(fitText(qbtStatus, 38));
 }
 
+// HX8357D resistive touch shares the LCD's WR/CD and data pins. Keep
+// the controller deselected while sampling, then restore the bus idle
+// levels and the configured (absolute, not toggled) inversion state.
+void restoreHxDisplayState() {
+#if defined(UASM_TFT_HX8357D) && UASM_TFT_HX8357D
+  digitalWrite(API_PIN_CS, HIGH);
+  digitalWrite(API_PIN_WR, HIGH);
+  digitalWrite(API_PIN_RD, HIGH);
+  digitalWrite(API_PIN_CD, HIGH);
+  digitalWrite(API_PIN_CS, LOW);
+#if UASM_TFT_INVERT >= 0
+  tft.invertDisplay(UASM_TFT_INVERT != 0);
+#endif
+#endif
+}
+
 void drawCurrentLayout() {
+  restoreHxDisplayState();
   if (currentPage == 0) drawHomeLayout();
   else if (currentPage == 1) drawCpuLayout();
   else if (currentPage == 2) drawProcLayout();
@@ -1153,9 +1170,11 @@ void drawCurrentLayout() {
   else if (currentPage == 5) drawStorageLayout();
   else if (currentPage == 6) drawGraphLayout();
   else drawQbitLayout();
+  restoreHxDisplayState();
 }
 
 void updateCurrentPage() {
+  restoreHxDisplayState();
   if (currentPage == 0) updateHome();
   else if (currentPage == 1) updateCpu();
   else if (currentPage == 2) updateProc();
@@ -1164,6 +1183,7 @@ void updateCurrentPage() {
   else if (currentPage == 5) updateStorage();
   else if (currentPage == 6) updateGraph();
   else updateQbit();
+  restoreHxDisplayState();
 }
 
 void handleTouch() {
@@ -1174,7 +1194,10 @@ void handleTouch() {
   int x = 0, y = 0;
 #if defined(UASM_TFT_HX8357D) && UASM_TFT_HX8357D
   int z;
+  // Avoid interpreting touch ADC pin transitions as LCD commands.
+  digitalWrite(API_PIN_CS, HIGH);
   tft.readTouchRaw(x, y, z);
+  restoreHxDisplayState();
   // Reject weak pressure and rail values from the resistive ADC.
   bool pressed = z >= 100 && z <= 1000 && x > 60 && x < 960 && y > 60 && y < 960;
 #else
@@ -1199,6 +1222,10 @@ void handleTouch() {
     lastTouchTime = now;
     currentPage = nextEnabledPage(currentPage);
     if (!PAGE_ENABLED[currentPage]) currentPage = firstEnabledPage();
+#if defined(UASM_TFT_HX8357D) && UASM_TFT_HX8357D
+    Serial.print("TFT page: ");
+    Serial.println(currentPage);
+#endif
     drawCurrentLayout();
     updateCurrentPage();
     screenDirty = false;

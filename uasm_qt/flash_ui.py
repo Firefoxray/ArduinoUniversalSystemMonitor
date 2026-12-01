@@ -72,7 +72,7 @@ class FlashPanel(QWidget):
         self.driver.setToolTip("Match the driver IC on the TFT packaging. A wrong driver can leave a white screen.")
         form.addRow("R4 TFT driver", self.driver)
         self.inversion = QComboBox()
-        for label, value in (("Driver default (HX: normal)", -1), ("Normal colors", 0), ("Invert colors", 1)):
+        for label, value in (("Driver default (HX: inversion on)", -1), ("Normal colors", 0), ("Invert colors", 1)):
             self.inversion.addItem(label, value)
         self.inversion.setToolTip("Try the opposite setting if black appears white and colors are reversed.")
         form.addRow("R4 colors", self.inversion)
