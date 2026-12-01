@@ -240,3 +240,17 @@ are N/A, with no root escalation or global perf settings changes. Iris shared
 RAM is not dedicated VRAM. Qt build version and Git revision are displayed
 separately from legacy v12.1; firmware version is unchanged. Multi-target
 Windows sender, full page profile editing, and remote page control remain open.
+
+### R4 display compatibility and flash lifecycle
+
+R4 board management supports RM68140 (existing default) and HX8357D, which
+requires a compatible DIYables TFT Touch Shield library. Select the IC printed
+on the new shield's packaging. A startup message is drawn before network setup,
+and USB boot messages bracket TFT initialization. This does not change the
+stable branch or existing default screen type. Qt compiles first, pauses an
+active local Linux monitor immediately before upload, then restores it on
+completion or failure. An inactive service is left inactive. System commands
+use fixed sudo/systemctl paths and a fixed unit; sudo authorization first uses
+noninteractive sudo, then an optional password retained only in process memory
+until forgotten or the app exits. No plaintext credential file is used. Windows
+sender still needs to be stopped explicitly. No hardware verification yet.

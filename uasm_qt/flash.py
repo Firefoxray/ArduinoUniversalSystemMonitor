@@ -89,11 +89,14 @@ class Settings:
     target_ip: str = ""
     target_name: str = ""
     tcp_port: int = 5000
+    driver: str = "RM68140"
 
 
 def validate_settings(settings):
     if (settings.family, settings.screen) not in SKETCHES:
         raise FlashError("Unsupported board/screen combination.")
+    if settings.driver not in ("RM68140", "HX8357D") or (settings.driver == "HX8357D" and settings.family != "UNO R4 WiFi"):
+        raise FlashError("Unsupported TFT driver for this board.")
     if settings.rotation not in (1, 3):
         raise FlashError("Orientation must be Normal or Flipped.")
     if settings.wifi and settings.family != "UNO R4 WiFi":
@@ -152,7 +155,8 @@ class StagedFlash:
                             ignore=shutil.ignore_patterns("*.local.h", "build", "__pycache__"))
             self.output.mkdir()
             (self.sketch / "display_config.local.h").write_text(
-                f"#pragma once\n#define DISPLAY_ROTATION_VALUE {settings.rotation}\n", encoding="utf-8")
+                f"#pragma once\n#define DISPLAY_ROTATION_VALUE {settings.rotation}\n"
+                + ("#define UASM_TFT_HX8357D 1\n" if settings.driver == "HX8357D" else ""), encoding="utf-8")
             if settings.family == "UNO R4 WiFi":
                 path = self.sketch / "wifi_config.local.h"
                 path.write_text(wifi_header(settings), encoding="utf-8")

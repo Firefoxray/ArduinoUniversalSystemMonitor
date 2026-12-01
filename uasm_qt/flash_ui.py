@@ -7,7 +7,7 @@ import shutil
 from PySide6.QtCore import QProcess, Signal
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QFormLayout, QLabel, QComboBox,
-    QCheckBox, QLineEdit, QSpinBox, QPushButton, QPlainTextEdit, QMessageBox,
+    QCheckBox, QLineEdit, QSpinBox, QPushButton, QPlainTextEdit, QMessageBox, QInputDialog,
 )
 from .backend import service_state
 from .flash import (
@@ -36,11 +36,14 @@ class FlashPanel(QWidget):
         self.log_buffer = ""
         self.upload_after_compile = False
         self.busy = False
+        self.restore_service = False
+        self.operation_result = ""
+        self.sudo_password = None  # Session memory only; never written to disk.
         layout = QVBoxLayout(self)
         heading = QLabel("Board management")
         heading.setObjectName("heading")
         layout.addWidget(heading)
-        info = QLabel("Configure and flash one USB board. Other boards and the installed service are not modified.")
+        info = QLabel("Configure and flash one USB board. Only the selected board is uploaded; a running local Linux monitor is paused and restored.")
         info.setWordWrap(True)
         layout.addWidget(info)
         self.form_widget = QWidget()
@@ -60,6 +63,10 @@ class FlashPanel(QWidget):
         self.rotation.addItem("Flipped (3)", 3)
         self.rotation.setToolTip("Changes the firmware's display rotation. Upload required.")
         form.addRow("Orientation", self.rotation)
+        self.driver = QComboBox()
+        self.driver.addItems(["RM68140", "HX8357D"])
+        self.driver.setToolTip("Match the driver IC on the TFT packaging. A wrong driver can leave a white screen.")
+        form.addRow("R4 TFT driver", self.driver)
         self.wifi = QCheckBox("Enable Wi-Fi in firmware")
         self.wifi.setToolTip("Unchecked: USB-only firmware. This does not clear EEPROM pairing.")
         form.addRow(self.wifi)
@@ -108,6 +115,9 @@ class FlashPanel(QWidget):
                 button.setToolTip("Local systemd service; requires authorization. Does not install or change startup policy.")
                 button.clicked.connect(lambda _checked=False, verb=verb: self.service_action(verb))
                 service_row.addWidget(button)
+            forget = QPushButton("Forget session authorization")
+            forget.clicked.connect(self.forget_authorization)
+            service_row.addWidget(forget)
             layout.addLayout(service_row)
         self.status = QLabel("")
         self.status.setWordWrap(True)
@@ -149,6 +159,9 @@ class FlashPanel(QWidget):
         self.screen.clear()
         self.screen.addItems(["3.5"] if r4 else ["2.8", "3.5"])
         self.screen.setCurrentText(old if old in ["2.8", "3.5"] and not r4 else "3.5")
+        self.driver.setEnabled(r4)
+        if not r4:
+            self.driver.setCurrentIndex(0)
         self.wifi.setEnabled(r4)
         if not r4:
             self.wifi.setChecked(False)
@@ -167,14 +180,14 @@ class FlashPanel(QWidget):
         return Settings(board.family, self.screen.currentText(), self.rotation.currentData(),
                         self.wifi.isChecked(), self.ssid.text(), self.password.text(),
                         self.name.text().strip(), self.target_ip.text().strip(),
-                        self.target_name.text().strip(), self.port.value())
+                        self.target_name.text().strip(), self.port.value(), self.driver.currentText())
 
-    def require_upload_ready(self):
+    def require_upload_ready(self, check_service=True):
         validate_board(self.selected)
         reason = self.can_upload()
         if reason:
             raise FlashError(reason)
-        if sys.platform == "linux":
+        if check_service and sys.platform == "linux":
             active, _ = service_state()
             if active not in ("inactive", "failed"):
                 raise FlashError("Stop the local monitor first: sudo systemctl stop arduino-monitor.service\nThen retry flashing. Start the service manually after flashing.")
@@ -193,12 +206,13 @@ class FlashPanel(QWidget):
             validate_settings(settings)
             self.selected = self.board.currentData()
             if upload:
-                self.require_upload_ready()
+                self.require_upload_ready(check_service=False)
                 wifi = f"Wi-Fi: {settings.board_name} → {settings.target_ip or settings.target_name}" if settings.wifi else "USB-only"
                 answer = QMessageBox.question(
                     self, "Confirm firmware upload",
                     f"Replace firmware on {self.selected.family} ({self.selected.port})?\n"
-                    f"Screen: {settings.screen} inches · Rotation: {settings.rotation}\n{wifi}\n\n"
+                    f"Screen: {settings.screen} inches · Rotation: {settings.rotation} · Driver: {settings.driver}\n{wifi}\n\n"
+                    "A running Linux monitor service will be paused before upload and restored afterward.\n"
                     "This uses default firmware pages. Existing custom page settings will not be carried over.")
                 if answer != QMessageBox.StandardButton.Yes:
                     return
@@ -233,6 +247,10 @@ class FlashPanel(QWidget):
         self.set_busy(True)
         self.run("setup", self.queue.pop(0))
 
+    def forget_authorization(self):
+        self.sudo_password = None
+        self.status.setText("Session authorization forgotten.")
+
     def service_action(self, verb):
         if self.busy or sys.platform != "linux" or verb not in ("start", "stop"):
             return
@@ -240,19 +258,79 @@ class FlashPanel(QWidget):
         if reason:
             self.status.setText(reason)
             return
-        pkexec = shutil.which("pkexec")
-        systemctl = shutil.which("systemctl")
-        if not pkexec or not systemctl:
-            self.status.setText(f"Run manually: sudo systemctl {verb} arduino-monitor.service")
-            return
         if QMessageBox.question(self, "Local monitor service",
                                 f"{verb.capitalize()} arduino-monitor.service on this computer?") != QMessageBox.StandardButton.Yes:
             return
-        self.phase = "service"
         self.set_busy(True)
+        self.start_service_command(verb, "service")
+
+    def start_service_command(self, verb, phase):
+        self.phase = phase
         self.status.setText(f"Requesting service {verb}…")
         self.log.appendPlainText(f"> systemctl {verb} arduino-monitor.service")
-        self.process.start(pkexec, [systemctl, verb, "arduino-monitor.service"])
+        # Use only fixed system executables and a fixed unit. Try cached sudo /
+        # scoped sudoers policy first; if unavailable, use a session-only secret.
+        sudo = "/usr/bin/sudo"
+        systemctl = "/usr/bin/systemctl"
+        import os
+        if not os.path.isfile(sudo) or not os.path.isfile(systemctl):
+            self.status.setText("sudo/systemctl unavailable. Manage the monitor manually.")
+            self.finish_session()
+            return
+        self.service_verb = verb
+        self.service_auth_attempted = False
+        self.process.start(sudo, ["-n", systemctl, verb, "arduino-monitor.service"])
+
+    def retry_service_auth(self):
+        if self.service_auth_attempted:
+            self.sudo_password = None
+            return False
+        self.service_auth_attempted = True
+        if self.sudo_password is None:
+            password, ok = QInputDialog.getText(
+                self, "Authorize local service",
+                "sudo password (remember in this application session only):",
+                QLineEdit.EchoMode.Password,
+            )
+            if not ok:
+                return False
+            self.sudo_password = password
+        self.process.start("/usr/bin/sudo", ["-S", "-p", "", "/usr/bin/systemctl", self.service_verb, "arduino-monitor.service"])
+        # QProcess buffers writes until the child starts. Never log or persist it.
+        self.process.write((self.sudo_password + "\n").encode("utf-8"))
+        self.process.closeWriteChannel()
+        return True
+
+    def prepare_upload(self):
+        try:
+            self.require_upload_ready(check_service=False)
+            if sys.platform == "linux":
+                active, _ = service_state()
+                if active == "active":
+                    self.start_service_command("stop", "pause")
+                    return
+                if active not in ("inactive", "failed"):
+                    raise FlashError(f"Monitor service state is {active}; upload blocked.")
+            self.upload_now()
+        except FlashError as exc:
+            self.status.setText(f"Compiled successfully; upload blocked: {exc}")
+            self.finish_session()
+
+    def upload_now(self):
+        try:
+            self.require_upload_ready()
+            self.run("upload", self.stage.upload_args(self.selected.port))
+        except FlashError as exc:
+            self.status.setText(f"Upload blocked: {exc}")
+            self.complete_operation()
+
+    def complete_operation(self):
+        if self.restore_service:
+            self.operation_result = self.status.text()
+            self.restore_service = False
+            self.start_service_command("start", "restore")
+        else:
+            self.finish_session()
 
     def set_busy(self, busy):
         self.busy = busy
@@ -289,36 +367,52 @@ class FlashPanel(QWidget):
         self.read_output(True)
         if not self.busy:
             return
+        service_phase = self.phase in ("service", "pause", "restore")
         if code != 0 or exit_status != QProcess.ExitStatus.NormalExit:
-            self.status.setText(f"{self.phase.capitalize()} failed ({code}). Review output. No automatic retry or port switching.")
-            self.finish_session()
+            if service_phase and self.retry_service_auth():
+                return
+            if self.phase == "restore":
+                self.status.setText(self.operation_result + "\nMonitor restart failed; start it manually.")
+                self.finish_session()
+                return
+            self.status.setText(f"{self.phase.capitalize()} failed ({code}). Review output.")
+            # If a stop actually succeeded despite an error, do not leave it stopped.
+            if self.phase == "pause" and service_state()[0] == "inactive":
+                self.restore_service = True
+            self.complete_operation()
             return
-        if self.phase == "setup" and self.queue:
+        if self.phase == "pause":
+            self.restore_service = True
+            self.upload_now()
+        elif self.phase == "restore":
+            self.status.setText(self.operation_result + "\nMonitor service restored.")
+            self.finish_session()
+        elif self.phase == "setup" and self.queue:
             self.run("setup", self.queue.pop(0))
         elif self.phase == "compile" and self.upload_after_compile:
-            try:
-                self.require_upload_ready()
-                self.run("upload", self.stage.upload_args(self.selected.port))
-            except FlashError as exc:
-                self.status.setText(f"Compiled successfully; upload blocked: {exc}")
-                self.finish_session()
+            self.prepare_upload()
         else:
             self.status.setText({"compile": "Compilation succeeded; no firmware uploaded.",
-                                 "upload": "Upload succeeded. Check the physical display and restart telemetry.",
+                                 "upload": "Upload succeeded. Check the physical display.",
                                  "setup": "Arduino prerequisites installed.",
                                  "service": "Service action completed."}[self.phase])
-            self.finish_session()
+            self.complete_operation()
 
     def failed(self, error):
         if error == QProcess.ProcessError.FailedToStart:
-            self.status.setText(f"Command could not start: {self.process.errorString()}")
-            self.finish_session()
+            if self.phase == "restore":
+                self.status.setText(self.operation_result + "\nCould not restart the monitor; start it manually.")
+            else:
+                self.status.setText(f"Command could not start: {self.process.errorString()}")
+            self.complete_operation()
 
     def finish_session(self):
         if self.stage:
             self.stage.close()
             self.stage = None
         self.queue.clear()
+        self.restore_service = False
+        self.operation_result = ""
         self.secret = ""
         self.log_buffer = ""
         self.password.clear()

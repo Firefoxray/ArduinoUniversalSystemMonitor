@@ -710,6 +710,8 @@ class ControlCenter(QWidget):
 
     def flash_busy_changed(self, busy):
         self.update_button.setEnabled(not busy and not self.update_busy)
+        if not busy:
+            self.refresh_status()
         if self.sender:
             self.sync_sender_buttons()
 

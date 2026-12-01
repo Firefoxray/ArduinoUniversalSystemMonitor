@@ -90,7 +90,12 @@
 #define TOP_Y 921
 #define BOT_Y 196
 
+// Default preserves the existing RM68140 boards. Newer shields may use HX8357D.
+#if defined(UASM_TFT_HX8357D) && UASM_TFT_HX8357D
+DIYables_TFT_HX8357D_Shield tft;
+#else
 DIYables_TFT_RM68140_Shield tft;
+#endif
 
 char ssid[] = WIFI_SSID_VALUE;
 char pass[] = WIFI_PASS_VALUE;
@@ -1428,9 +1433,17 @@ void setup() {
   Serial.println("BOOT: setup start");
   loadPersistedPairing();
 
+  Serial.println("BOOT: TFT begin");
   tft.begin();
+  Serial.println("BOOT: TFT initialized");
   tft.setRotation(DISPLAY_ROTATION_VALUE);
   tft.setTouchCalibration(LEFT_X, RIGHT_X, TOP_Y, BOT_Y);
+  tft.fillScreen(BLACK);
+  tft.setTextColor(WHITE);
+  tft.setTextSize(2);
+  tft.setCursor(10, 10);
+  tft.print("UASM starting...");
+  Serial.println("BOOT: TFT startup drawn");
 
   wifiConfigured = wifiCredentialsProvided();
   if (wifiConfigured) {
