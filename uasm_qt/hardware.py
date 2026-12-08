@@ -23,6 +23,7 @@ class GPU:
     vram_used: int | None = None
     vram_total: int | None = None
     source: str = "No supported GPU telemetry"
+    clock_mhz: float | None = None
 
 
 @dataclass(frozen=True)
@@ -53,6 +54,18 @@ def _amd_cards(drm_root: Path = Path("/sys/class/drm")):
         if vendor == "0x1002":
             cards.append(card)
     return cards
+
+
+def amd_clock(device):
+    try:
+        for line in (device / "pp_dpm_sclk").read_text().splitlines():
+            if "*" in line:
+                match = re.search(r"(\d+(?:\.\d+)?)\s*MHz", line, re.I)
+                if match:
+                    return float(match.group(1))
+    except OSError:
+        pass
+    return None
 
 
 def gpu_amd(drm_root: Path = Path("/sys/class/drm")) -> GPU | None:
@@ -87,6 +100,7 @@ def gpu_amd(drm_root: Path = Path("/sys/class/drm")) -> GPU | None:
         vram_used=used,
         vram_total=total,
         source=f"amdgpu sysfs · {card.name}",
+        clock_mhz=amd_clock(device),
     )
 
 
@@ -95,14 +109,14 @@ def gpu_nvidia() -> GPU | None:
         return None
     try:
         run = subprocess.run(
-            ["nvidia-smi", "--query-gpu=name,utilization.gpu,temperature.gpu,memory.used,memory.total",
+            ["nvidia-smi", "--query-gpu=name,utilization.gpu,temperature.gpu,memory.used,memory.total,clocks.current.graphics",
              "--format=csv,noheader,nounits"],
             capture_output=True, text=True, timeout=1.5, check=False,
         )
         if run.returncode != 0 or not run.stdout.strip():
             return None
-        name, usage, temperature, mem_used, mem_total = [
-            part.strip() for part in run.stdout.splitlines()[0].split(",", 4)
+        name, usage, temperature, mem_used, mem_total, clock = [
+            part.strip() for part in run.stdout.splitlines()[0].split(",", 5)
         ]
         def number(value: str) -> float | None:
             try:
@@ -115,7 +129,7 @@ def gpu_nvidia() -> GPU | None:
             name=name, load=load, temperature=temp,
             vram_used=int(used * 1048576) if used is not None else None,
             vram_total=int(total * 1048576) if total is not None else None,
-            source="nvidia-smi",
+            source="nvidia-smi", clock_mhz=number(clock),
         )
     except (OSError, subprocess.TimeoutExpired, ValueError):
         return None
@@ -200,10 +214,11 @@ def gpu_intel(drm_root: Path = Path("/sys/class/drm")) -> GPU | None:
         if value is not None and 0 <= value <= 150000:
             temp = value / 1000
             break
+    clock = next((value for path in (card / "gt_cur_freq_mhz", device / "gt_cur_freq_mhz", device / "gt/gt0/rps_cur_freq_mhz") if (value := _number(path)) is not None), None)
     # Iris uses shared memory; report only real dedicated local-memory counters.
     return GPU(name=name, load=load, temperature=temp,
                vram_used=_number(device / "mem_info_vram_used"),
-               vram_total=_number(device / "mem_info_vram_total"), source=source)
+               vram_total=_number(device / "mem_info_vram_total"), source=source, clock_mhz=clock)
 
 
 def read_gpu() -> GPU:

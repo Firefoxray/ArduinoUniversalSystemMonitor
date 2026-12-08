@@ -16,7 +16,7 @@ from .protocol import build_arduino_payload, clean_field
 from .wifi import PairingRejected, pair_socket, verified_board, assignment
 
 
-def packet(snapshot, config=None, local_ip=None):
+def packet(snapshot, config=None, local_ip=None, battery=None):
     def integer(value):
         return "0" if value is None else str(round(value))
     def temperature(value):
@@ -48,6 +48,7 @@ def packet(snapshot, config=None, local_ip=None):
     # Preserve the legacy numeric format: unavailable/unassigned is 0 on old TFT firmware.
     lines = [clean_field(f"{mount} {percent:.0f}%", 30) for mount, _, _, _, percent in mounts[:8]]
     lines += ["--"] * (8 - len(lines))
+    battery_pct, battery_state, battery_mode, extra_batteries = battery or ("--", "--", "--", [])
     data = {
         "cpu_total": round(snapshot.cpu), "per_core": [round(x) for x in cores],
         "ram_pct": round(snapshot.ram), "disk0_pct": integer(disk_percent(disk0, mounts)),
@@ -63,9 +64,9 @@ def packet(snapshot, config=None, local_ip=None):
         "gpu_mem_used": integer(gpu.vram_used / 1024**2 if gpu.vram_used is not None else None),
         "gpu_mem_total": integer(gpu.vram_total / 1024**2 if gpu.vram_total is not None else None),
         "gpu_mem_pct": integer(100 * gpu.vram_used / gpu.vram_total if gpu.vram_used is not None and gpu.vram_total else None),
-        "gpu_clock": "0", "gpu_name": clean_field(gpu.name, 32),
-        "procs": processes, "storage_lines": lines, "battery_pct": "--",
-        "battery_state": "--", "battery_mode": "--", "extra_batteries": [],
+        "gpu_clock": integer(gpu.clock_mhz), "gpu_name": clean_field(gpu.name, 32),
+        "procs": processes, "storage_lines": lines, "battery_pct": clean_field(battery_pct, 6),
+        "battery_state": clean_field(battery_state, 18), "battery_mode": clean_field(battery_mode, 10), "extra_batteries": extra_batteries,
     }
     return build_arduino_payload(data).encode("ascii", errors="replace")
 

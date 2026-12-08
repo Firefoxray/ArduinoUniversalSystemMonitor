@@ -802,33 +802,30 @@ void updateCpu() {
   int startY = 82;
   int startX = 12;
   int colW = 114;
-  int rowH = 44;
+  int rowH = 40;
   for (int i = 0; i < CPU_THREADS; i++) {
     int row = i / 4;
     int col = i % 4;
     drawThreadCell(startX + (col * colW), startY + (row * rowH), i, cpuThreads[i]);
   }
 
-  clearArea(0, 260, SCREEN_W, 34);
+  clearArea(0, 244, SCREEN_W, 70);
   tft.setTextSize(2);
   tft.setTextColor(ORANGE);
-  tft.setCursor(12, 266);
+  tft.setCursor(12, 250);
   tft.print("Freq ");
   tft.setTextColor(WHITE);
   tft.print(fitText(cpuFreqStr, 10));
   tft.setTextColor(CYAN);
-  tft.setCursor(260, 266);
+  tft.setCursor(260, 250);
   tft.print("Temp ");
   tft.setTextColor(WHITE);
   tft.print(cpuTemp);
-  clearArea(0, 294, SCREEN_W, 20);
-  if (kernelRelease.length()) {
-    tft.setTextSize(1);
-    tft.setTextColor(CYAN);
-    tft.setCursor(12, 300);
-    tft.print("Kernel: ");
-    tft.print(fitText(kernelRelease, 64));
-  }
+  tft.setTextSize(1);
+  tft.setTextColor(CYAN);
+  tft.setCursor(12, 278);
+  tft.print("Kernel: ");
+  tft.print(kernelRelease.length() ? fitText(kernelRelease, 64) : "N/A (sender has not supplied it)");
 }
 
 void drawProcessRow(int y, int idx, String name, String cpu, String ram, uint16_t color) {

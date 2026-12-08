@@ -103,6 +103,8 @@ class Frames:
 
 def run_multi(targets, sampler, config, stop, interval):
     from .sender import packet
+    from .extras import Extras
+    extras = Extras(config, stop)
     frames = Frames()
     metadata = kernel_frame()
     print_lock = threading.Lock()
@@ -116,8 +118,10 @@ def run_multi(targets, sampler, config, stop, interval):
         while not stop.is_set():
             frame = frames.get()
             if frame is not None:
-                payload = payload_for(frame, ip)
+                telemetry, qbt = frame
+                payload = payload_for(telemetry, ip)
                 write(payload)
+                write(qbt)
                 count += 1
                 # Old firmware ignores this independent short line; never alter
                 # the fixed telemetry field count. Send metadata at most every 10 frames.
@@ -166,6 +170,7 @@ def run_multi(targets, sampler, config, stop, interval):
         return 1
     threads = [threading.Thread(target=worker, args=(i, t), daemon=True) for i, t in enumerate(targets)]
     try:
+        extras.start()
         for thread in threads:
             thread.start()
         next_guard = 0
@@ -176,7 +181,8 @@ def run_multi(targets, sampler, config, stop, interval):
                     print("Local Linux service became active or unavailable; stopping preview sender.", flush=True)
                     return 1
                 next_guard = now + 3
-            frames.put(packet(sampler.sample(), config))
+            battery, qbt = extras.snapshot()
+            frames.put((packet(sampler.sample(), config, battery=battery), qbt))
             stop.wait(interval)
     except KeyboardInterrupt:
         pass

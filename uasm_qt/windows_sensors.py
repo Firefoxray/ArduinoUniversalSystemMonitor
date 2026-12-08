@@ -62,6 +62,8 @@ def parse_tree(tree):
                     group["load"] = number
                 elif kind == "temperature" and number is not None and 0 <= number <= 150:
                     group["temperature"] = number
+            if kind == "clock" and normalized == "gpu core" and number is not None and unit == "mhz" and number >= 0:
+                group["clock_mhz"] = number
             if kind in ("data", "smalldata"):
                 # Keep matching used/total from the same memory source.
                 mem = _bytes(value)

@@ -325,3 +325,18 @@ intel_gpu_top binary after explicit approval; it refuses to overwrite any
 existing capability state. The check reads the capability again after the
 terminal closes. No global perf sysctl changes. Hardware and Windows launcher
 installation still require testing.
+
+### Sender parity pass
+
+The CPU Threads page reserves a visible kernel row even with the legacy sender
+and moves it up to y=278. For real kernel values, start the multi-target preview
+sender after stopping the installed legacy service. Battery collection reuses
+the original Linux sysfs/UPower logic, with psutil fallback on Windows. The
+qBittorrent poller is read-only, opt-in through Connections, and uses the
+preview checkout's existing local connection settings. Battery and qBittorrent
+poll independently of telemetry and are shared across all boards. GPU clocks
+are reported from Linux hardware counters or supported LHM sensors. Linux
+shortcut test now accounts for platform-specific path escaping. Legacy storage
+IO, debug mirror, full qBittorrent credential editor, remote SSH, native page
+profiles and installed service migration are still pending; no stable checkout
+or service changes are made by this commit.

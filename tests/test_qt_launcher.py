@@ -13,7 +13,7 @@ class LauncherTests(unittest.TestCase):
             path = Path(install_linux(root, Path(tmp) / "data"))
             content = path.read_text()
             self.assertIn("Name=UASM Qt Control Center", content)
-            self.assertIn(f'Exec="{root.resolve() / "uasm"}" gui', content)
+            self.assertIn(f"Exec={desktop_quote(root.resolve() / 'uasm')} gui", content)
             self.assertIn("Terminal=false", content)
 
     def test_percent(self):

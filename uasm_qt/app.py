@@ -735,6 +735,12 @@ class ControlCenter(QWidget):
         self.connection_result = text("", muted=True)
         inner.addWidget(self.connection_result)
         layout.addWidget(box)
+        qbt_box, qbt_inner = card("qBittorrent telemetry")
+        self.qbt_enabled = QCheckBox("Enable read-only qBittorrent stats")
+        self.qbt_enabled.setToolTip("Uses this checkout’s existing qbittorrent_host, port, username and password settings. No torrent changes.")
+        qbt_inner.addWidget(self.qbt_enabled)
+        qbt_inner.addWidget(action("Save qBittorrent setting", self.save_qbt_setting))
+        layout.addWidget(qbt_box)
         help_tip(inner,
             "Settings apply to this checkout only. "
             + ("Restart the matching sender to apply." if sys.platform == "linux" else "Windows preview uses explicit target selection on Overview.")
@@ -1187,6 +1193,7 @@ class ControlCenter(QWidget):
         try:
             config = self.store.load()
             self.wifi.setChecked(bool(config.get("wifi_enabled", True)))
+        self.qbt_enabled.setChecked(str(config.get("qbittorrent_enabled", False)).lower() in ("true", "1", "yes", "on"))
             self.discover.setChecked(bool(config.get("wifi_auto_discovery", False)))
             self.usb.setChecked(bool(config.get("prefer_usb", True)))
             self.host.setText(str(config.get("wifi_host") or ""))
@@ -1195,6 +1202,13 @@ class ControlCenter(QWidget):
             self.connection_result.setText("Loaded defaults → shared config → local override.")
         except (ConfigError, ValueError) as exc:
             self.connection_result.setText(f"Configuration error: {exc}")
+
+    def save_qbt_setting(self):
+        try:
+            self.store.save_local({"qbittorrent_enabled": self.qbt_enabled.isChecked()})
+            self.connection_result.setText("qBittorrent setting saved. Restart the preview sender to apply.")
+        except (ConfigError, OSError) as exc:
+            QMessageBox.warning(self, "Save qBittorrent setting", str(exc))
 
     def save_connections(self):
         changes = {
