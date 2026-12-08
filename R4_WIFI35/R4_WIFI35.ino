@@ -102,6 +102,9 @@ char pass[] = WIFI_PASS_VALUE;
 
 const uint16_t TCP_PORT = WIFI_TCP_PORT_VALUE;
 const uint16_t DISCOVERY_PORT = 5001;
+#ifndef UASM_BOARD_ID
+#define UASM_BOARD_ID ""
+#endif
 const char* DEVICE_NAME = WIFI_DEVICE_NAME_VALUE;
 const char* TARGET_HOST = WIFI_TARGET_HOST_VALUE;
 const char* TARGET_HOSTNAME = WIFI_TARGET_HOSTNAME_VALUE;
@@ -196,6 +199,7 @@ int gpuClock = 0;
 
 String cpuTemp = "--";
 String osName = "--";
+String kernelRelease = "";
 String hostName = "--";
 String ipAddr = "--";
 String uptimeStr = "--";
@@ -568,7 +572,7 @@ void handleDiscoveryRequests() {
   }
 
   refreshArduinoWifiIp();
-  String response = String(DISCOVERY_RESPONSE_PREFIX) + "|" + arduinoWifiIp + "|" + String(TCP_PORT) + "|" + DEVICE_NAME + "|" + effectiveTargetHost() + "|" + effectiveTargetHostname();
+  String response = String(DISCOVERY_RESPONSE_PREFIX) + "|" + arduinoWifiIp + "|" + String(TCP_PORT) + "|" + DEVICE_NAME + "|" + effectiveTargetHost() + "|" + effectiveTargetHostname() + "|" + UASM_BOARD_ID;
   discoveryUdp.beginPacket(discoveryUdp.remoteIP(), discoveryUdp.remotePort());
   discoveryUdp.print(response);
   discoveryUdp.endPacket();
@@ -618,7 +622,7 @@ void drawHeader(const char* title, int page) {
     const int secondLineY = 28;
     const int pageX = 424;
     const int versionX = 12;
-    const int wifiX = 74;
+    const int wifiX = 100;
 
     tft.setTextSize(2);
     tft.setTextColor(CYAN);
@@ -642,7 +646,7 @@ void drawHeader(const char* title, int page) {
     const int pageX = 424;
     const bool compactStatsHeader = (page == 6);
     const int versionX = compactStatsHeader ? 152 : 176;
-    const int wifiX = compactStatsHeader ? 214 : 302;
+    const int wifiX = compactStatsHeader ? 226 : 302;
 
     tft.setTextSize(2);
     tft.setTextColor(CYAN);
@@ -817,6 +821,14 @@ void updateCpu() {
   tft.print("Temp ");
   tft.setTextColor(WHITE);
   tft.print(cpuTemp);
+  clearArea(0, 294, SCREEN_W, 20);
+  if (kernelRelease.length()) {
+    tft.setTextSize(1);
+    tft.setTextColor(CYAN);
+    tft.setCursor(12, 300);
+    tft.print("Kernel: ");
+    tft.print(fitText(kernelRelease, 64));
+  }
 }
 
 void drawProcessRow(int y, int idx, String name, String cpu, String ram, uint16_t color) {
@@ -1272,6 +1284,11 @@ bool parseQbitLine(String s) {
 
 void parseIncomingLine(String s, const char* source) {
   if (handleControlCommand(s, source)) {
+    return;
+  }
+  if (s.startsWith("KERNEL|")) {
+    kernelRelease = fitText(s.substring(7), 64);
+    screenDirty = true;
     return;
   }
   if (parseQbitLine(s)) {

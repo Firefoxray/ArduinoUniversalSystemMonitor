@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sys
+import json
 from PySide6.QtCore import QObject, QProcess, QTimer, Signal
 
 
@@ -9,6 +10,7 @@ class SenderControl(QObject):
     status = Signal(str)
     output = Signal(str)
     changed = Signal()
+    target_status = Signal(int, str, str)
 
     def __init__(self, root, parent=None):
         super().__init__(parent)
@@ -49,6 +51,8 @@ class SenderControl(QObject):
         self.changed.emit()
 
     def arguments(self, port):
+        if isinstance(port, tuple):
+            return ["-u", "-m", "uasm_qt.sender", "--targets-json", "[" + ",".join(port) + "]", "--managed"]
         if port.startswith("wifi:"):
             endpoint, discovery_port = port[5:].rsplit(":", 1)
             return ["-u", "-m", "uasm_qt.sender", "--wifi", endpoint, "--discovery-port", discovery_port, "--managed"]
@@ -56,7 +60,7 @@ class SenderControl(QObject):
 
     def _started(self):
         if not self.stopping:
-            self._status("Connecting Wi-Fi" if self.port.startswith("wifi:") else "Opening USB")
+            self._status("Multi-board sender running" if isinstance(self.port, tuple) else ("Connecting Wi-Fi" if self.port.startswith("wifi:") else "Opening USB"))
 
     def _read(self):
         chunk = bytes(self.process.readAllStandardOutput()).decode("utf-8", errors="replace")
@@ -64,7 +68,14 @@ class SenderControl(QObject):
         while "\n" in self.buffer:
             line, self.buffer = self.buffer.split("\n", 1)
             line = line.rstrip("\r")
-            self.output.emit(line)
+            if line.startswith("TARGET|"):
+                try:
+                    event = json.loads(line[7:])
+                    self.target_status.emit(event["index"], event["state"], event["detail"])
+                except (ValueError, KeyError, TypeError):
+                    self.output.emit(line)
+            else:
+                self.output.emit(line)
             if not self.stopping:
                 if line.startswith("USB frames written:"):
                     self._status("Sending USB")

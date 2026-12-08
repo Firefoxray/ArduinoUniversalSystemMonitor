@@ -125,6 +125,7 @@ def main(argv=None):
     transport = parser.add_mutually_exclusive_group(required=True)
     transport.add_argument("--serial", help="Explicit Arduino USB port (e.g. COM3)")
     transport.add_argument("--wifi", type=parse_wifi_endpoint, help="Explicit discovered and assigned IPv4:port")
+    transport.add_argument("--targets-json", help="Explicit JSON array of selected USB/Wi-Fi target descriptors")
     parser.add_argument("--discovery-port", type=int, default=5001)
     parser.add_argument("--interval", type=float, default=1.0)
     parser.add_argument("--managed", action="store_true", help="Stop when the GUI closes stdin or sends stop")
@@ -154,6 +155,13 @@ def main(argv=None):
         threading.Thread(target=watch_parent, daemon=True).start()
     sampler = TelemetrySampler()
     try:
+        if args.targets_json:
+            from .multi_sender import run_multi, parse_targets
+            try:
+                targets = parse_targets(args.targets_json)
+            except ValueError as exc:
+                parser.error(str(exc))
+            return run_multi(targets, sampler, config, stop, args.interval)
         if args.wifi:
             return run_wifi(args.wifi, args.discovery_port, sampler, config, stop, args.interval)
         with serial.Serial(args.serial, 115200, timeout=0.5, write_timeout=2) as board:

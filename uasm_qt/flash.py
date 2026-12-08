@@ -144,7 +144,7 @@ def wifi_header(settings):
 
 
 class StagedFlash:
-    def __init__(self, root, settings):
+    def __init__(self, root, settings, board_id=""):
         validate_settings(settings)
         name, self.fqbn = SKETCHES[(settings.family, settings.screen)]
         self.temp = tempfile.TemporaryDirectory(prefix="uasm-flash-")
@@ -158,6 +158,8 @@ class StagedFlash:
             shutil.copytree(Path(root) / name, self.sketch,
                             ignore=shutil.ignore_patterns("*.local.h", "build", "__pycache__"))
             self.output.mkdir()
+            (self.sketch / "app_version.generated.h").write_text(
+                '#pragma once\n#define APP_VERSION "v13.0-dev"\n', encoding="utf-8")
             (self.sketch / "display_config.local.h").write_text(
                 f"#pragma once\n#define DISPLAY_ROTATION_VALUE {settings.rotation}\n"
                 + ("#define UASM_TFT_HX8357D 1\n" if settings.driver == "HX8357D" else "")
@@ -165,7 +167,8 @@ class StagedFlash:
                 + f"#define UASM_TOUCH_ENABLED {int(settings.touch)}\n", encoding="utf-8")
             if settings.family == "UNO R4 WiFi":
                 path = self.sketch / "wifi_config.local.h"
-                path.write_text(wifi_header(settings), encoding="utf-8")
+                identity = board_id if re.fullmatch(r"[A-Za-z0-9_.-]{1,63}", board_id or "") else ""
+                path.write_text(wifi_header(settings) + f"#define UASM_BOARD_ID {c_string(identity)}\n", encoding="utf-8")
                 if os.name == "posix":
                     path.chmod(0o600)
         except Exception:

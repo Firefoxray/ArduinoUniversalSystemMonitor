@@ -269,7 +269,7 @@ class FlashPanel(QWidget):
                     return
             self.secret = settings.password if settings.wifi else ""
             self.flash_settings = settings
-            self.stage = StagedFlash(self.root, settings)
+            self.stage = StagedFlash(self.root, settings, self.selected.serial)
             self.upload_after_compile = upload
             self.log.clear()
             self.set_busy(True)

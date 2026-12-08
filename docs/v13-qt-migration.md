@@ -293,3 +293,22 @@ and reassert the selected inversion mode after touch reads and before/after
 page drawing. Use the manufacturer's inversion-on default for new HX builds;
 manual overrides still work. This is a targeted candidate fix, not yet a
 hardware-confirmed root cause. RM68140 rendering and stable main are unchanged.
+
+### Multi-target sender and kernel metadata
+
+Explicitly check USB and assigned Wi-Fi targets on Overview. One sampler and
+one packet generator feed independent connection workers. USB reconnects by
+unique hardware serial/product ID; Wi-Fi verifies endpoint, name, assignment
+and optional provisioned board identity on each connection. No implicit claim
+or IP reassignment. New Qt R4 builds advertise the provisioned USB serial in
+an optional discovery field; old boards lack this identity and require explicit
+confirmation when selected with other boards. Do not select two transports
+for the same physical Arduino. Linux preview sender is opt-in, refuses an
+active installed service, and checks its state periodically; do not start the
+legacy service or other serial senders concurrently. Legacy runtime remains
+installed unchanged. Preview sender has not reached legacy Linux feature parity
+(battery, qBittorrent, etc.). Firmware staging labels builds v13.0-dev without
+changing VERSION or the checked-in generated headers. Separate KERNEL metadata
+line preserves the 73-field payload; R4 CPU page displays it when sent by the
+new preview Linux sender, not by existing stable services. Qt displays kernel
+on Overview. Physical multi-board and firmware validation remain pending.

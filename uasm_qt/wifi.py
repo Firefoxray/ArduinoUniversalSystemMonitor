@@ -20,6 +20,7 @@ class WifiBoard:
     target_host: str
     target_hostname: str
     advertised_address: str
+    board_id: str = ""
 
 
 def parse_reply(payload: bytes, source_ip: str) -> WifiBoard | None:
@@ -39,6 +40,7 @@ def parse_reply(payload: bytes, source_ip: str) -> WifiBoard | None:
             target_host=parts[4].strip() if len(parts) > 4 else "",
             target_hostname=parts[5].strip() if len(parts) > 5 else "",
             advertised_address=parts[1].strip(),
+            board_id=parts[6].strip() if len(parts) > 6 else "",
         )
     except (ValueError, UnicodeError):
         return None

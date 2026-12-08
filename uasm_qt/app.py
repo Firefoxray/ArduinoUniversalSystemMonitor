@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import argparse
+import json
+import platform
 import subprocess
 import sys
 import socket
@@ -15,6 +17,7 @@ from PySide6.QtNetwork import QAbstractSocket, QTcpSocket
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel,
     QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QProgressBar, QScrollArea, QFileDialog,
+    QListWidget, QListWidgetItem,
     QSpinBox, QStackedWidget, QTableWidget, QTableWidgetItem,
     QVBoxLayout, QWidget,
 )
@@ -24,7 +27,8 @@ from .backend import (
     serial_devices, service_state, version,
 )
 from .wifi import discover as discover_wifi, assignment
-from .sender import arduino_usb_ports
+from .flash import boards as usb_boards
+from .multi_sender import parse_targets
 from .sender_control import SenderControl
 from .updater import PreviewUpdater
 from .flash_ui import FlashPanel
@@ -391,7 +395,9 @@ class ControlCenter(QWidget):
         self.log_entries = deque(maxlen=2500)
         self.journal_entries = []
         self.journal_process = None
-        self.sender = SenderControl(ROOT, self) if sys.platform == "win32" else None
+        self.sender = SenderControl(ROOT, self) if sys.platform in ("win32", "linux") else None
+        self.local_service_state = "unknown"
+        self.sender_rows = {}
         self.setWindowTitle("UASM • Qt Control Center (v13 Preview)")
         self.resize(1110, 750)
         root = QHBoxLayout(self)
@@ -458,6 +464,7 @@ class ControlCenter(QWidget):
             self.sender.status.connect(self.sender_status_changed)
             self.sender.output.connect(self.sender_output)
             self.sender.changed.connect(self.sync_sender_buttons)
+            self.sender.target_status.connect(self.target_status)
             self.refresh_sender_ports()
             self.sender_status_changed(self.sender.state)
         hub.sample.connect(self.update_stats)
@@ -605,22 +612,26 @@ class ControlCenter(QWidget):
             inner.addWidget(metric)
             grid.addWidget(box, i // 4, i % 4)
         layout.addLayout(grid)
+        layout.addWidget(text(f"{'Kernel' if sys.platform == 'linux' else 'OS build'}: {platform.release()} · {platform.version() if sys.platform == 'win32' else platform.machine()}", muted=True))
         box, inner = card("Arduino devices · USB + Wi-Fi")
         self.board_line = text("Checking USB and scanning Wi-Fi…")
         inner.addWidget(self.board_line)
         help_tip(inner, "USB presence or a UDP discovery reply does not prove an active sender connection.")
         layout.addWidget(box)
         if self.sender:
-            sender_box, sender_inner = card("Windows Arduino sender")
+            sender_box, sender_inner = card("Multi-board preview sender")
             self.sender_line = text("Stopped", muted=True)
             self.sender_line.setToolTip("Successful transport writes do not prove display acceptance. Wi-Fi pairing is verified separately.")
             sender_inner.addWidget(self.sender_line)
             port_row = QHBoxLayout()
             port_row.addWidget(text("Target"))
-            self.sender_port = QComboBox()
-            self.sender_port.setToolTip("Select a USB port or a discovered Wi-Fi board assigned to this PC.")
-            self.sender_port.currentIndexChanged.connect(self.sync_sender_buttons)
-            port_row.addWidget(self.sender_port, 1)
+            self.sender_port = QListWidget()
+            self.sender_port.setMinimumHeight(125)
+            self.sender_port.setToolTip("Check each physical USB or assigned Wi-Fi board to send to.")
+            self.sender_port.itemChanged.connect(self.sync_sender_buttons)
+            sender_inner.addWidget(self.sender_port)
+            if sys.platform == "linux":
+                sender_inner.addWidget(text("Stop the installed Linux monitor in Board management before using this preview sender.", muted=True))
             port_row.addWidget(action("Refresh USB", self.refresh_sender_ports))
             port_row.addWidget(action("Scan Wi-Fi", self.scan_wifi))
             sender_inner.addLayout(port_row)
@@ -631,7 +642,7 @@ class ControlCenter(QWidget):
             for widget in (self.start_sender_button, self.stop_sender_button, self.restart_sender_button):
                 controls.addWidget(widget)
             sender_inner.addLayout(controls)
-            help_tip(sender_inner, "One explicitly selected target at a time. Stop older PowerShell senders first. For Wi-Fi, stop USB telemetry and power the R4 without an active USB data connection if needed. Closing Control Center stops its sender.")
+            help_tip(sender_inner, "Check distinct physical boards; do not select USB and Wi-Fi for the same R4. Legacy Wi-Fi firmware does not advertise a stable USB identity. Closing Control Center stops only its preview sender.")
             layout.addWidget(sender_box)
         row = QHBoxLayout()
         row.addWidget(action("Refresh", self.refresh_status))
@@ -828,7 +839,7 @@ class ControlCenter(QWidget):
         if self.update_busy:
             return "Wait for the update to finish."
         if self.sender and self.sender.running:
-            return "Stop the Windows sender on Overview before flashing."
+            return "Stop the preview sender on Overview before flashing or changing the service."
         return ""
 
     def flash_busy_changed(self, busy):
@@ -859,10 +870,13 @@ class ControlCenter(QWidget):
             self.wifi_status.setText("Board must belong to this PC and the sender must be stopped.")
             return
         self.refresh_sender_ports()
-        index = self.sender_port.findData(f"wifi:{board.address}:{board.tcp_port}:{self.last_scan_port}")
-        if index >= 0:
-            self.sender_port.setCurrentIndex(index)
-            self.select(0)
+        for i in range(self.sender_port.count()):
+            item = self.sender_port.item(i)
+            descriptor = json.loads(item.data(Qt.ItemDataRole.UserRole))
+            if descriptor["kind"] == "wifi" and descriptor["port"] == f"{board.address}:{board.tcp_port}":
+                item.setCheckState(Qt.CheckState.Checked)
+                self.select(0)
+                break
 
     def update_stats(self, snapshot):
         self.metrics[0].setText(f"{snapshot.cpu:.0f}%")
@@ -882,41 +896,58 @@ class ControlCenter(QWidget):
         self.metrics[6].setText(readable_rate(snapshot.down_bytes_per_sec))
 
     def refresh_status(self):
-        # This quick systemd query runs only every 12 seconds, not every frame.
         state, enabled = service_state()
-        if self.sender:
-            self.sender_status_changed(self.sender.state)
-        else:
+        self.local_service_state = state
+        if sys.platform == "linux":
             self.metrics[7].setText(state)
             self.footer.setText(f"Monitor: {state} ({enabled})  •  Runtime: {version()}  •  Qt preview")
+            if self.sender and self.sender.running and state not in ("inactive", "failed"):
+                self.sender.stop()
+        if self.sender:
+            self.sender_status_changed(self.sender.state)
         self.refresh_devices()
+        self.refresh_sender_ports()
+
+    def selected_targets(self):
+        return tuple(self.sender_port.item(i).data(Qt.ItemDataRole.UserRole)
+                     for i in range(self.sender_port.count())
+                     if self.sender_port.item(i).checkState() == Qt.CheckState.Checked)
 
     def refresh_sender_ports(self):
         if not self.sender or self.sender.running or self.sender.stopping:
             return
-        previous = self.sender_port.currentData()
+        previous = set(self.selected_targets())
         self.sender_port.blockSignals(True)
         self.sender_port.clear()
-        for port in arduino_usb_ports():
-            self.sender_port.addItem(f"USB · {port}", port)
+        self.sender_rows.clear()
+        def add(label, descriptor):
+            value = json.dumps(descriptor, sort_keys=True)
+            item = QListWidgetItem(label)
+            item.setData(Qt.ItemDataRole.UserRole, value)
+            item.setData(Qt.ItemDataRole.UserRole + 1, label)
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Checked if value in previous else Qt.CheckState.Unchecked)
+            self.sender_port.addItem(item)
+        for board in usb_boards():
+            if board.serial:
+                add(f"USB · {board.family} · {board.port} · {board.serial}",
+                    {"kind":"usb", "port":board.port, "serial":board.serial, "pid":board.pid})
         for board in self.wifi_boards:
             if assignment(board) == "This PC":
-                self.sender_port.addItem(f"Wi-Fi · {board.name} ({board.address}:{board.tcp_port})",
-                                         f"wifi:{board.address}:{board.tcp_port}:{self.last_scan_port}")
-        if previous:
-            index = self.sender_port.findData(previous)
-            if index >= 0:
-                self.sender_port.setCurrentIndex(index)
+                add(f"Wi-Fi · {board.name} ({board.address}:{board.tcp_port})",
+                    {"kind":"wifi", "port":f"{board.address}:{board.tcp_port}", "serial":board.board_id,
+                     "name":board.name, "discovery":self.last_scan_port})
         self.sender_port.blockSignals(False)
         self.sync_sender_buttons()
 
     def sync_sender_buttons(self, *_args):
         if not self.sender or not hasattr(self, "start_sender_button"):
             return
-        selected = bool(self.sender_port.currentData())
-        self.start_sender_button.setEnabled(selected and not self.sender.running and not self.sender.stopping and not getattr(getattr(self, "flash_panel", None), "busy", False) and not self.update_busy)
+        selected = bool(self.selected_targets())
+        free = sys.platform != "linux" or self.local_service_state in ("inactive", "failed")
+        self.start_sender_button.setEnabled(selected and free and not self.sender.running and not self.sender.stopping and not getattr(getattr(self, "flash_panel", None), "busy", False) and not self.update_busy)
         self.stop_sender_button.setEnabled(self.sender.running and not self.sender.stopping)
-        self.restart_sender_button.setEnabled(selected and self.sender.running and not self.sender.stopping)
+        self.restart_sender_button.setEnabled(free and self.sender.running and not self.sender.stopping)
         self.sender_port.setEnabled(not self.sender.running and not self.sender.stopping)
 
     def sender_status_changed(self, state):
@@ -925,24 +956,54 @@ class ControlCenter(QWidget):
         if self.last_sender_state != state:
             self.app_log(f"Sender: {state}")
             self.last_sender_state = state
-        self.metrics[7].setText(state)
-        self.metrics[7].setToolTip("Status of this application’s sender, not an installed Windows service.")
-        port = self.sender.port or "no target started"
-        if port.startswith("wifi:"):
-            port = "Wi-Fi " + port[5:].rsplit(":", 1)[0]
-        self.sender_line.setText(f"{state} · {port}")
-        self.footer.setText(f"Windows Qt preview • managed sender: {state}")
-        if state == "Stopped":
-            self.refresh_sender_ports()
+        if sys.platform == "win32":
+            self.metrics[7].setText(state)
+            self.metrics[7].setToolTip("GUI-owned preview sender, not an installed Windows service.")
+            self.footer.setText(f"Windows Qt preview • managed sender: {state}")
+        count = len(self.sender.port) if isinstance(self.sender.port, tuple) else 0
+        self.sender_line.setText(f"{state} · {count} selected target(s)")
+        if state == "Stopped" and not self.sender.restart_port:
+            # Keep the selected row objects until explicit refresh; restart reuses them.
+            self.sync_sender_buttons()
         self.sync_sender_buttons()
+
+    def target_status(self, index, state, detail):
+        item = self.sender_rows.get(index)
+        if item is None:
+            return
+        label = item.data(Qt.ItemDataRole.UserRole + 1)
+        self.sender_port.blockSignals(True)
+        item.setText(f"{label} — {state}" + (f" · {detail}" if detail else ""))
+        self.sender_port.blockSignals(False)
+        self.app_log(f"{label}: {state} {detail}")
 
     def sender_output(self, line):
         self.app_log(line)
 
     def start_preview_sender(self):
-        if self.flash_panel.busy or self.update_busy:
+        if self.flash_panel.busy or self.update_busy or self.sender.running:
             return
-        self.sender.start(self.sender_port.currentData())
+        if sys.platform == "linux" and service_state()[0] not in ("inactive", "failed"):
+            QMessageBox.warning(self, "Preview sender", "Stop the installed Linux monitor first.")
+            return
+        selected = self.selected_targets()
+        try:
+            targets = parse_targets("[" + ",".join(selected) + "]")
+        except ValueError as exc:
+            QMessageBox.warning(self, "Preview sender", str(exc))
+            return
+        if len(targets) > 1 and any(t.kind == "wifi" and not t.serial for t in targets):
+            answer = QMessageBox.question(self, "Legacy Wi-Fi identity",
+                "Some Wi-Fi boards lack a physical identity. Confirm each selected target is a different physical Arduino. Reflash legacy Wi-Fi boards to enable duplicate detection.")
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+        self.sender_rows = {}
+        for i in range(self.sender_port.count()):
+            item = self.sender_port.item(i)
+            value = item.data(Qt.ItemDataRole.UserRole)
+            if value in selected:
+                self.sender_rows[selected.index(value)] = item
+        self.sender.start(selected)
 
     def restart_preview_sender(self):
         if self.sender.running:
@@ -1145,8 +1206,8 @@ class ControlCenter(QWidget):
         self.connection_result.setText("Saved local overrides in this checkout. " + ("Restart the matching Linux sender to apply." if sys.platform == "linux" else "Choose the discovered Wi-Fi or USB target on Overview."))
 
     def test_tcp(self):
-        if self.sender and self.sender.running:
-            self.connection_result.setText("Stop the preview sender before testing TCP.")
+        if (self.sender and self.sender.running) or (sys.platform == "linux" and service_state()[0] not in ("inactive", "failed")):
+            self.connection_result.setText("Stop active monitor senders before testing TCP.")
             return
         host = self.host.text().strip()
         if not host:
@@ -1221,7 +1282,7 @@ class ControlCenter(QWidget):
         self.run_command(sys.executable, args, self.doctor_view)
 
     def open_legacy(self):
-        if self.update_busy or self.flash_panel.busy:
+        if self.update_busy or self.flash_panel.busy or (self.sender and self.sender.running):
             QMessageBox.warning(self, "Legacy Control Center", "Finish the current update or board operation first.")
             return
         path = ROOT / "UniversalMonitorControlCenter.sh"
