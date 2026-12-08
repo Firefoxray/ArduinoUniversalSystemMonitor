@@ -49,7 +49,9 @@ def control(*args):
 def installed_here(root=ROOT):
     try:
         contents = DROPIN.read_text(encoding="utf-8")
-        return contents.startswith(MARKER + "\n") and f"WorkingDirectory={quote(root)}\n" in contents
+        return contents.startswith(MARKER + "\n") and any(
+            f"WorkingDirectory={value}\n" in contents for value in (working_directory(root), quote(root))
+        )
     except OSError:
         return False
 
@@ -60,13 +62,37 @@ def quote(value):
     # Systemd performs specifier and environment expansion in ExecStart.
     return json.dumps(value.replace("%", "%%").replace("$", "$$"), ensure_ascii=False)
 
+def working_directory(value):
+    # WorkingDirectory is a single path, not an ExecStart argument list.
+    # Literal double quotes around the path make it non-absolute in systemd.
+    value = str(value)
+    if not value.startswith("/") or value != value.rstrip() or any(c in value for c in "\r\n\0\\"):
+        raise ValueError("Unsupported working directory path")
+    return value.replace("%", "%%")
+
+
+def failure_details():
+    """Capture failure diagnostics before rollback removes the failed unit."""
+    details = []
+    for args in (
+        (SYSTEMCTL, "status", UNIT, "--no-pager", "--full"),
+        ("/usr/bin/journalctl", "-u", UNIT, "-n", "25", "--no-pager", "-o", "short-precise"),
+    ):
+        try:
+            result = subprocess.run(args, capture_output=True, text=True, timeout=5, check=False)
+            details.append((result.stdout or result.stderr or "").strip()[-6000:])
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            details.append(str(exc))
+    return "\n".join(filter(None, details))
+
+
 def render_dropin(root, python, enabled, active):
     if enabled not in ("enabled", "disabled") or active not in ("active", "inactive", "failed"):
         raise ValueError("Unsupported original service state")
     return (f"{MARKER}\n# original-enabled={enabled}\n# original-active={active}\n"
             "[Service]\nExecStart=\n"
             f"ExecStart={quote(python)} -u -m uasm_qt.service_runner\n"
-            f"WorkingDirectory={quote(root)}\nRestart=on-failure\nRestartSec=5\n")
+            f"WorkingDirectory={working_directory(root)}\nRestart=on-failure\nRestartSec=5\n")
 
 def require_user():
     if sys.platform != "linux" or os.geteuid() == 0:
@@ -127,7 +153,8 @@ def migrate():
         if state("is-active") != "active" or "uasm_qt.service_runner" not in show("ExecStart"):
             raise RuntimeError("New sender did not remain active.")
         print("v13 monitor service active and enabled. Check its journal and your display.")
-    except Exception:
+    except Exception as original:
+        details = failure_details() if changed else ""
         try:
             if changed or installed_here():
                 restore(enabled, active)
@@ -136,6 +163,8 @@ def migrate():
                 control("start", UNIT)
         except Exception as exc:
             print(f"Automatic rollback failed: {exc}. Inspect systemctl status and the override.", file=sys.stderr)
+        if details:
+            raise RuntimeError(f"{original}\n\nService diagnostics before rollback:\n{details}") from original
         raise
 
 def rollback():

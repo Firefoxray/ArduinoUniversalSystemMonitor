@@ -13,9 +13,11 @@ class ServiceInstallTests(unittest.TestCase):
                 save_targets('[{"kind":"wifi","port":"192.168.0.5:5000","name":"old"}]',tmp)
             self.assertEqual(load_targets(tmp),saved)
     def test_override(self):
-        text = render_dropin(Path("/home/user/repo space"),Path("/usr/bin/python3"),"enabled","inactive")
+        text = render_dropin("/home/user/repo space","/usr/bin/python3","enabled","inactive")
         self.assertIn("ExecStart=\nExecStart=",text)
         self.assertIn("-m uasm_qt.service_runner",text)
+        self.assertIn("WorkingDirectory=/home/user/repo space\n",text)
+        self.assertNotIn('WorkingDirectory="',text)
         self.assertNotIn("User=root",text)
         self.assertIn("# original-active=inactive",text)
         with self.assertRaises(ValueError):
@@ -47,3 +49,20 @@ class ServiceInstallTests(unittest.TestCase):
         self.assertEqual(conflicting_dropins(vendor), [])
         self.assertEqual(conflicting_dropins(vendor + " " + custom), [custom])
         self.assertEqual(conflicting_dropins("/etc/systemd/system/service.d/10-timeout-abort.conf"), ["/etc/systemd/system/service.d/10-timeout-abort.conf"])
+
+
+    def test_systemd_accepts_generated_unit(self):
+        import sys
+        import shutil
+        import subprocess
+        analyze = shutil.which("systemd-analyze")
+        if sys.platform != "linux" or not analyze:
+            self.skipTest("systemd-analyze unavailable")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "repo space"
+            root.mkdir()
+            unit = Path(tmp) / "uasm-test.service"
+            unit.write_text("[Unit]\nDescription=UASM syntax test\n" +
+                            render_dropin(root, sys.executable, "enabled", "inactive"))
+            result = subprocess.run([analyze, "verify", str(unit)], capture_output=True, text=True, timeout=15)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
