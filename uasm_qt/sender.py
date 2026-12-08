@@ -13,6 +13,8 @@ from serial.tools import list_ports
 
 from .backend import ConfigError, ConfigStore, TelemetrySampler, disk_assignments, disk_percent, drives
 from .protocol import build_arduino_payload, clean_field
+from .formatting import os_label, uptime_label, frequency_label, gpu_label
+from .storage_labels import storage_lines
 from .wifi import PairingRejected, pair_socket, verified_board, assignment
 
 
@@ -36,7 +38,10 @@ def packet(snapshot, config=None, local_ip=None, battery=None):
             return "--"
 
     gpu = snapshot.gpu
-    freq = psutil.cpu_freq()
+    try:
+        freq = psutil.cpu_freq()
+    except (OSError, NotImplementedError):
+        freq = None
     net = psutil.net_io_counters()
     processes = [(p.name, f"{p.cpu:.0f}%", f"{p.memory:.1f}%") for p in snapshot.top_processes[:6]]
     processes += [("--", "--", "--")] * (6 - len(processes))
@@ -46,25 +51,27 @@ def packet(snapshot, config=None, local_ip=None, battery=None):
     disk0, disk1 = disk_assignments(config or {}, mounts)
     # Resolve against ALL mounted volumes, not just the eight display rows.
     # Preserve the legacy numeric format: unavailable/unassigned is 0 on old TFT firmware.
-    lines = [clean_field(f"{mount} {percent:.0f}%", 30) for mount, _, _, _, percent in mounts[:8]]
-    lines += ["--"] * (8 - len(lines))
+    lines = storage_lines(mounts)
     battery_pct, battery_state, battery_mode, extra_batteries = battery or ("--", "--", "--", [])
+    # The wire encoder truncates the entire label to 28 characters; reserve
+    # space for its percentage suffix so long peripheral names cannot hide it.
+    extra_batteries = [dict(entry, label=clean_field(entry["label"], 28 - len(f': {entry["percent"]}%') if entry["percent"] not in ("", "--", "N/A") else 28)) for entry in extra_batteries]
     data = {
         "cpu_total": round(snapshot.cpu), "per_core": [round(x) for x in cores],
         "ram_pct": round(snapshot.ram), "disk0_pct": integer(disk_percent(disk0, mounts)),
         "disk1_pct": integer(disk_percent(disk1, mounts)), "cpu_temp": temperature(snapshot.temperature),
-        "os_name": clean_field("Windows" if sys.platform == "win32" else snapshot.os_name, 24),
+        "os_name": clean_field(os_label(), 24),
         "host_name": clean_field(snapshot.hostname, 24), "ip": clean_field(local_ip or host_ip(), 18),
-        "uptime": f"{snapshot.uptime_seconds // 3600}h {(snapshot.uptime_seconds // 60) % 60}m",
+        "uptime": uptime_label(snapshot.uptime_seconds),
         "down_rate": rate(snapshot.down_bytes_per_sec), "up_rate": rate(snapshot.up_bytes_per_sec),
         "down_total": total(net.bytes_recv) if net else "--", "up_total": total(net.bytes_sent) if net else "--",
-        "cpu_freq": f"{freq.current:.0f} MHz" if freq else "--",
+        "cpu_freq": frequency_label(freq.current if freq else None),
         "ram_usage_text": f"{snapshot.used_gb:.1f}/{snapshot.total_gb:.1f}GB",
         "gpu_util": integer(gpu.load), "gpu_temp": temperature(gpu.temperature),
         "gpu_mem_used": integer(gpu.vram_used / 1024**2 if gpu.vram_used is not None else None),
         "gpu_mem_total": integer(gpu.vram_total / 1024**2 if gpu.vram_total is not None else None),
         "gpu_mem_pct": integer(100 * gpu.vram_used / gpu.vram_total if gpu.vram_used is not None and gpu.vram_total else None),
-        "gpu_clock": integer(gpu.clock_mhz), "gpu_name": clean_field(gpu.name, 32),
+        "gpu_clock": integer(gpu.clock_mhz), "gpu_name": clean_field(gpu_label(gpu.name), 32),
         "procs": processes, "storage_lines": lines, "battery_pct": clean_field(battery_pct, 6),
         "battery_state": clean_field(battery_state, 18), "battery_mode": clean_field(battery_mode, 10), "extra_batteries": extra_batteries,
     }

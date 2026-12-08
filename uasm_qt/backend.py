@@ -19,6 +19,7 @@ from typing import Any
 import psutil
 
 from .hardware import GPU, ProcessRow, read_gpu, top_processes, uptime_seconds
+from .formatting import os_label
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -281,7 +282,7 @@ class TelemetrySampler:
             up_bytes_per_sec=up,
             per_cpu=tuple(psutil.cpu_percent(interval=None, percpu=True)),
             hostname=platform.node(),
-            os_name=platform.platform(),
+            os_name=os_label(),
             gpu=self._gpu,
             uptime_seconds=uptime_seconds(),
             top_processes=self._processes,

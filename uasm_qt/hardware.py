@@ -10,6 +10,7 @@ import shutil
 import json
 import re
 from functools import lru_cache
+from .formatting import gpu_label
 import subprocess
 import time
 import psutil
@@ -161,7 +162,7 @@ def intel_name(pci):
         try:
             result = subprocess.run(["lspci", "-s", pci], capture_output=True, text=True, timeout=0.5)
             if result.returncode == 0 and ": " in result.stdout:
-                return result.stdout.strip().split(": ", 1)[1]
+                return gpu_label(result.stdout.strip().split(": ", 1)[1])
         except (OSError, subprocess.TimeoutExpired):
             pass
     return "Intel Graphics"

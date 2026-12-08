@@ -51,6 +51,8 @@ def get_battery_status() -> Tuple[str, str, str, List[Dict[str, str]]]:
         lowered = label.lower()
         if any(token in lowered for token in {"dualsense", "dualshock", "playstation", "ps5", "ps4"}):
             return "PlayStation Controller"
+        if "g502" in lowered:
+            return "Logitech G502"
         if "xbox" in lowered:
             return "Xbox Controller"
         if "headset" in lowered or "headphone" in lowered or "earbud" in lowered:
@@ -76,9 +78,9 @@ def get_battery_status() -> Tuple[str, str, str, List[Dict[str, str]]]:
     def append_unique(target: List[Dict[str, str]], entry: Optional[Dict[str, str]]) -> None:
         if not entry:
             return
-        key = (entry["name"].lower(), entry["label"].lower())
+        key = entry["name"].lower()
         for existing in target:
-            if (existing["name"].lower(), existing["label"].lower()) == key:
+            if existing["name"].lower() == key:
                 if existing.get("percent") in {"", "--", "N/A"} and entry.get("percent") not in {"", "--", "N/A"}:
                     existing["percent"] = entry["percent"]
                 if existing.get("status") in {"", "--", "Unknown"} and entry.get("status") not in {"", "--", "Unknown"}:
@@ -137,13 +139,15 @@ def get_battery_status() -> Tuple[str, str, str, List[Dict[str, str]]]:
         model = details_map.get("model", "")
         vendor = details_map.get("vendor", "")
         native_path = details_map.get("native-path", "")
-        name = native_path or Path(device_path).name
-        label_text = " ".join(part for part in [vendor, model, name] if part).strip()
+        name = Path(native_path).name if native_path else Path(device_path).name
+        label_text = " ".join(part for part in [vendor, model] if part).strip() or name
         category_hint = " ".join(part for part in [device_path, label_text] if part)
         entry = make_entry(name, label_text, percent_value, state_value)
         if not entry:
             continue
-        if looks_like_peripheral(category_hint) or not is_system_battery_name(name):
+        if details_map.get("power supply", "").lower() == "yes" and not looks_like_peripheral(category_hint):
+            append_unique(system_supplies, entry)
+        elif looks_like_peripheral(category_hint) or not is_system_battery_name(name):
             append_unique(extra_supplies, entry)
         else:
             append_unique(system_supplies, entry)

@@ -342,3 +342,15 @@ profiles and installed service migration are still pending; no stable checkout
 or service changes are made by this commit.
 
 Linux multi-target sending also acquires the legacy sender advisory lock and refuses to proceed if another process holds it or permissions prevent acquisition. No lock files are deleted or chmodded.
+
+### Physical preview telemetry formatting feedback
+
+Fedora distro name is restored using os-release, independent of kernel metadata;
+uptime uses days/hours after 24 hours; CPU frequency uses GHz at >=1000 MHz,
+otherwise actual MHz. Intel marketing names are extracted before 32-character
+wire truncation. Linux storage displays physical disk model/capacity rows and
+mounted-volume percentages separately, with a 10-second lsblk cache. Long
+peripheral names reserve space for their real percentage suffix. G502 names
+are compacted, and UPower native paths are normalized to reduce duplicates.
+Missing hardware battery data is not fabricated. No firmware reflash required
+for this sender-only update, and the 73-field encoder remains unchanged.
