@@ -20,3 +20,21 @@ class ServiceInstallTests(unittest.TestCase):
         self.assertIn("# original-active=inactive",text)
         with self.assertRaises(ValueError):
             render_dropin("/tmp/test","/usr/bin/python3","masked","active")
+
+    def test_report_on_preflight_error(self):
+        import json
+        from unittest.mock import patch
+        from uasm_qt.service_install import main
+        from pathlib import Path
+        import os
+        cwd = os.getcwd()
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                report = Path(tmp) / "result.json"
+                with patch("sys.argv", ["service_install", "migrate", "--report-file", str(report)]), patch("uasm_qt.service_install.migrate", side_effect=ValueError("Existing override")):
+                    self.assertEqual(main(), 1)
+                result = json.loads(report.read_text())
+                self.assertEqual(result["code"], 1)
+                self.assertIn("Existing override", result["message"])
+        finally:
+            os.chdir(cwd)

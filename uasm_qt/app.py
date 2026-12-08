@@ -6,6 +6,8 @@ import json
 import platform
 import subprocess
 import sys
+import tempfile
+from pathlib import Path
 import socket
 from datetime import datetime
 from collections import deque
@@ -956,7 +958,9 @@ class ControlCenter(QWidget):
         if verb == "rollback" and not installed_here():
             QMessageBox.information(self, "Service migration", "No v13 override for this checkout.")
             return
-        command = terminal_exec([sys.executable, str(ROOT / "uasm_qt/service_install.py"), verb])
+        report_dir = tempfile.TemporaryDirectory(prefix="uasm-migration-report-")
+        report_path = Path(report_dir.name) / "result.json"
+        command = terminal_exec([sys.executable, str(ROOT / "uasm_qt/service_install.py"), verb, "--report-file", str(report_path)])
         if not command:
             QMessageBox.warning(self, "Service migration", f"Run in your terminal: cd {ROOT} && python3 -m uasm_qt.service_install {verb}")
             return
@@ -984,12 +988,29 @@ class ControlCenter(QWidget):
             self.migration_process = None
             process.deleteLater()
             self.refresh_status()
-            self.app_log(f"Service migration terminal closed; v13 override for this checkout: {installed_here()}")
-            QMessageBox.information(self, "Service migration", "Check the installed service status and Linux service logs. Terminal closure alone does not prove success.")
+            try:
+                report = json.loads(report_path.read_text(encoding="utf-8"))
+                message = str(report["message"])
+                success = report["code"] == 0 and (installed_here() if verb == "migrate" else not installed_here())
+                if verb == "migrate":
+                    success = success and service_state() == ("active", "enabled")
+                if not success and report["code"] == 0:
+                    message += "\nThe expected systemd state was not reached; inspect the service logs."
+            except (OSError, ValueError, KeyError, TypeError):
+                message = f"No migration result received. Run python3 -m uasm_qt.service_install {verb} from the preview checkout to see the error."
+                success = False
+            finally:
+                report_dir.cleanup()
+            self.app_log(message)
+            if success:
+                QMessageBox.information(self, "Service migration", message)
+            else:
+                QMessageBox.warning(self, "Service migration", message)
         process.finished.connect(finished)
         def failed(error):
             if error == QProcess.ProcessError.FailedToStart:
                 self.migration_process = None
+                report_dir.cleanup()
                 process.deleteLater()
                 self.refresh_status()
                 QMessageBox.warning(self, "Service migration", "Could not open the authorization terminal.")

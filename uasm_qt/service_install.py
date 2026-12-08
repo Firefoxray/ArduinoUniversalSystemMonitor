@@ -17,7 +17,7 @@ import time
 # Allow a desktop terminal to invoke this script by absolute path.
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from uasm_qt.backend import ROOT, ConfigStore
+from uasm_qt.backend import ROOT, ConfigStore, ConfigError
 from uasm_qt.service_runner import load_targets
 
 UNIT = "arduino-monitor.service"
@@ -66,8 +66,9 @@ def require_user():
     if sys.platform != "linux" or os.geteuid() == 0:
         raise ValueError("Run as your normal Linux user, not sudo.")
     import pwd
-    if show("User") != pwd.getpwuid(os.getuid()).pw_name:
-        raise ValueError("The installed unit does not run as your account; migration refused.")
+    user = show("User")
+    if user != pwd.getpwuid(os.getuid()).pw_name:
+        raise ValueError(f"The installed unit runs as {user or 'root/default'}, not your account; migration refused.")
     if show("LoadState") != "loaded":
         raise ValueError("Existing monitor service is not loaded.")
 
@@ -84,10 +85,12 @@ def migrate():
     require_user()
     if DROPIN.exists() or DROPIN.is_symlink():
         raise ValueError("A v13 override already exists. Use rollback or restart the service.")
-    if show("DropInPaths"):
-        raise ValueError("Existing unit overrides found; inspect systemctl cat before migrating.")
-    if "UniversalArduinoMonitor.py" not in show("ExecStart"):
-        raise ValueError("Existing unit does not match the legacy sender.")
+    dropins = show("DropInPaths")
+    if dropins:
+        raise ValueError(f"Existing unit overrides found: {dropins}. Inspect systemctl cat before migrating.")
+    exec_start = show("ExecStart")
+    if "UniversalArduinoMonitor.py" not in exec_start:
+        raise ValueError(f"Existing unit does not match the expected legacy sender: {exec_start}")
     targets = load_targets()
     if any(t.kind == "wifi" and not t.serial for t in targets):
         raise ValueError("Persistent Wi-Fi targets require new board identities.")
@@ -145,14 +148,24 @@ def rollback():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("migrate", "rollback"))
+    parser.add_argument("--report-file", type=Path, help="Optional local result file for the Qt caller")
     args = parser.parse_args()
     os.chdir(ROOT)
+    code, message = 0, "Migration completed." if args.action == "migrate" else "Legacy service restored."
     try:
         (migrate if args.action == "migrate" else rollback)()
-    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
-        print(f"Service migration failed: {exc}", file=sys.stderr)
-        return 1
-    return 0
+    except (OSError, ValueError, RuntimeError, ConfigError, subprocess.SubprocessError) as exc:
+        code, message = 1, f"Service migration failed: {exc}"
+        if isinstance(exc, subprocess.CalledProcessError):
+            message += "\n" + (exc.stderr or exc.stdout or "").strip()
+        print(message, file=sys.stderr)
+    if args.report_file is not None:
+        try:
+            args.report_file.write_text(json.dumps({"code": code, "message": message}), encoding="utf-8")
+        except OSError as exc:
+            print(f"Could not write migration report: {exc}", file=sys.stderr)
+            return 1
+    return code
 
 if __name__ == "__main__":
     raise SystemExit(main())
