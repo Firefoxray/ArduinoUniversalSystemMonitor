@@ -340,3 +340,5 @@ shortcut test now accounts for platform-specific path escaping. Legacy storage
 IO, debug mirror, full qBittorrent credential editor, remote SSH, native page
 profiles and installed service migration are still pending; no stable checkout
 or service changes are made by this commit.
+
+Linux multi-target sending also acquires the legacy sender advisory lock and refuses to proceed if another process holds it or permissions prevent acquisition. No lock files are deleted or chmodded.

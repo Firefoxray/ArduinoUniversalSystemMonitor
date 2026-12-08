@@ -1193,7 +1193,7 @@ class ControlCenter(QWidget):
         try:
             config = self.store.load()
             self.wifi.setChecked(bool(config.get("wifi_enabled", True)))
-        self.qbt_enabled.setChecked(str(config.get("qbittorrent_enabled", False)).lower() in ("true", "1", "yes", "on"))
+            self.qbt_enabled.setChecked(str(config.get("qbittorrent_enabled", False)).lower() in ("true", "1", "yes", "on"))
             self.discover.setChecked(bool(config.get("wifi_auto_discovery", False)))
             self.usb.setChecked(bool(config.get("prefer_usb", True)))
             self.host.setText(str(config.get("wifi_host") or ""))

@@ -1,6 +1,7 @@
 """One sampler, independent bounded transport workers, explicit target identity."""
 from __future__ import annotations
 import ipaddress
+import os
 import json
 import platform
 import socket
@@ -101,7 +102,7 @@ class Frames:
         with self.lock:
             return self.frame
 
-def run_multi(targets, sampler, config, stop, interval):
+def _run_multi(targets, sampler, config, stop, interval):
     from .sender import packet
     from .extras import Extras
     extras = Extras(config, stop)
@@ -188,6 +189,29 @@ def run_multi(targets, sampler, config, stop, interval):
         pass
     finally:
         stop.set()
+        deadline = time.monotonic() + 4
         for thread in threads:
-            thread.join(timeout=0.4)
+            thread.join(timeout=max(0, deadline - time.monotonic()))
     return 0
+
+def run_multi(targets, sampler, config, stop, interval):
+    """Use the existing Linux sender lock without truncating another process's lock."""
+    if sys.platform != "linux":
+        return _run_multi(targets, sampler, config, stop, interval)
+    import fcntl
+    import stat
+    fd = None
+    try:
+        fd = os.open("/tmp/universal_arduino_monitor.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError("Legacy lock is not a regular file")
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as exc:
+        if fd is not None:
+            os.close(fd)
+        print(f"Cannot acquire legacy sender lock: {exc}. Stop other senders first.", flush=True)
+        return 1
+    try:
+        return _run_multi(targets, sampler, config, stop, interval)
+    finally:
+        os.close(fd)
