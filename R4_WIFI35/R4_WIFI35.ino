@@ -90,13 +90,21 @@
 #define TOP_Y 921
 #define BOT_Y 196
 
+// Default preserves the existing RM68140 boards. Newer shields may use HX8357D.
+#if defined(UASM_TFT_HX8357D) && UASM_TFT_HX8357D
+DIYables_TFT_HX8357D_Shield tft;
+#else
 DIYables_TFT_RM68140_Shield tft;
+#endif
 
 char ssid[] = WIFI_SSID_VALUE;
 char pass[] = WIFI_PASS_VALUE;
 
 const uint16_t TCP_PORT = WIFI_TCP_PORT_VALUE;
 const uint16_t DISCOVERY_PORT = 5001;
+#ifndef UASM_BOARD_ID
+#define UASM_BOARD_ID ""
+#endif
 const char* DEVICE_NAME = WIFI_DEVICE_NAME_VALUE;
 const char* TARGET_HOST = WIFI_TARGET_HOST_VALUE;
 const char* TARGET_HOSTNAME = WIFI_TARGET_HOSTNAME_VALUE;
@@ -156,7 +164,22 @@ const bool PAGE_ENABLED[TOTAL_PAGES] = {
 };
 
 int currentPage = 0;
+#ifndef UASM_TOUCH_ENABLED
+#define UASM_TOUCH_ENABLED 1
+#endif
+#ifndef UASM_TFT_INVERT
+#if defined(UASM_TFT_HX8357D) && UASM_TFT_HX8357D
+#define UASM_TFT_INVERT 1
+#else
+#define UASM_TFT_INVERT -1
+#endif
+#endif
 bool touchHeld = false;
+unsigned long touchSampleAt = 0;
+unsigned long touchChangedAt = 0;
+bool touchCandidate = false;
+bool touchArmed = false;
+int lastRawX = 0, lastRawY = 0;
 unsigned long lastTouchTime = 0;
 const unsigned long touchDebounceMs = 350;
 unsigned long lastScreenUpdate = 0;
@@ -176,6 +199,7 @@ int gpuClock = 0;
 
 String cpuTemp = "--";
 String osName = "--";
+String kernelRelease = "";
 String hostName = "--";
 String ipAddr = "--";
 String uptimeStr = "--";
@@ -548,7 +572,7 @@ void handleDiscoveryRequests() {
   }
 
   refreshArduinoWifiIp();
-  String response = String(DISCOVERY_RESPONSE_PREFIX) + "|" + arduinoWifiIp + "|" + String(TCP_PORT) + "|" + DEVICE_NAME + "|" + effectiveTargetHost() + "|" + effectiveTargetHostname();
+  String response = String(DISCOVERY_RESPONSE_PREFIX) + "|" + arduinoWifiIp + "|" + String(TCP_PORT) + "|" + DEVICE_NAME + "|" + effectiveTargetHost() + "|" + effectiveTargetHostname() + "|" + UASM_BOARD_ID;
   discoveryUdp.beginPacket(discoveryUdp.remoteIP(), discoveryUdp.remotePort());
   discoveryUdp.print(response);
   discoveryUdp.endPacket();
@@ -598,7 +622,7 @@ void drawHeader(const char* title, int page) {
     const int secondLineY = 28;
     const int pageX = 424;
     const int versionX = 12;
-    const int wifiX = 74;
+    const int wifiX = 100;
 
     tft.setTextSize(2);
     tft.setTextColor(CYAN);
@@ -622,7 +646,7 @@ void drawHeader(const char* title, int page) {
     const int pageX = 424;
     const bool compactStatsHeader = (page == 6);
     const int versionX = compactStatsHeader ? 152 : 176;
-    const int wifiX = compactStatsHeader ? 214 : 302;
+    const int wifiX = compactStatsHeader ? 226 : 302;
 
     tft.setTextSize(2);
     tft.setTextColor(CYAN);
@@ -778,25 +802,30 @@ void updateCpu() {
   int startY = 82;
   int startX = 12;
   int colW = 114;
-  int rowH = 44;
+  int rowH = 40;
   for (int i = 0; i < CPU_THREADS; i++) {
     int row = i / 4;
     int col = i % 4;
     drawThreadCell(startX + (col * colW), startY + (row * rowH), i, cpuThreads[i]);
   }
 
-  clearArea(0, 260, SCREEN_W, 34);
+  clearArea(0, 244, SCREEN_W, 70);
   tft.setTextSize(2);
   tft.setTextColor(ORANGE);
-  tft.setCursor(12, 266);
+  tft.setCursor(12, 250);
   tft.print("Freq ");
   tft.setTextColor(WHITE);
   tft.print(fitText(cpuFreqStr, 10));
   tft.setTextColor(CYAN);
-  tft.setCursor(260, 266);
+  tft.setCursor(260, 250);
   tft.print("Temp ");
   tft.setTextColor(WHITE);
   tft.print(cpuTemp);
+  tft.setTextSize(1);
+  tft.setTextColor(CYAN);
+  tft.setCursor(12, 278);
+  tft.print("Kernel: ");
+  tft.print(kernelRelease.length() ? fitText(kernelRelease, 64) : "N/A (sender has not supplied it)");
 }
 
 void drawProcessRow(int y, int idx, String name, String cpu, String ram, uint16_t color) {
@@ -1124,7 +1153,24 @@ void updateQbit() {
   tft.print(fitText(qbtStatus, 38));
 }
 
+// HX8357D resistive touch shares the LCD's WR/CD and data pins. Keep
+// the controller deselected while sampling, then restore the bus idle
+// levels and the configured (absolute, not toggled) inversion state.
+void restoreHxDisplayState() {
+#if defined(UASM_TFT_HX8357D) && UASM_TFT_HX8357D
+  digitalWrite(API_PIN_CS, HIGH);
+  digitalWrite(API_PIN_WR, HIGH);
+  digitalWrite(API_PIN_RD, HIGH);
+  digitalWrite(API_PIN_CD, HIGH);
+  digitalWrite(API_PIN_CS, LOW);
+#if UASM_TFT_INVERT >= 0
+  tft.invertDisplay(UASM_TFT_INVERT != 0);
+#endif
+#endif
+}
+
 void drawCurrentLayout() {
+  restoreHxDisplayState();
   if (currentPage == 0) drawHomeLayout();
   else if (currentPage == 1) drawCpuLayout();
   else if (currentPage == 2) drawProcLayout();
@@ -1133,9 +1179,11 @@ void drawCurrentLayout() {
   else if (currentPage == 5) drawStorageLayout();
   else if (currentPage == 6) drawGraphLayout();
   else drawQbitLayout();
+  restoreHxDisplayState();
 }
 
 void updateCurrentPage() {
+  restoreHxDisplayState();
   if (currentPage == 0) updateHome();
   else if (currentPage == 1) updateCpu();
   else if (currentPage == 2) updateProc();
@@ -1144,22 +1192,55 @@ void updateCurrentPage() {
   else if (currentPage == 5) updateStorage();
   else if (currentPage == 6) updateGraph();
   else updateQbit();
+  restoreHxDisplayState();
 }
 
 void handleTouch() {
-  int x, y;
+#if UASM_TOUCH_ENABLED
+  unsigned long now = millis();
+  if (now - touchSampleAt < 25) return;
+  touchSampleAt = now;
+  int x = 0, y = 0;
+#if defined(UASM_TFT_HX8357D) && UASM_TFT_HX8357D
+  int z;
+  // Avoid interpreting touch ADC pin transitions as LCD commands.
+  digitalWrite(API_PIN_CS, HIGH);
+  tft.readTouchRaw(x, y, z);
+  restoreHxDisplayState();
+  // Reject weak pressure and rail values from the resistive ADC.
+  bool pressed = z >= 100 && z <= 1000 && x > 60 && x < 960 && y > 60 && y < 960;
+#else
   bool pressed = tft.getTouch(x, y);
-  if (pressed && !touchHeld && millis() - lastTouchTime > touchDebounceMs) {
+#endif
+  if (pressed != touchCandidate ||
+      (pressed && (abs(x - lastRawX) > 50 || abs(y - lastRawY) > 50))) {
+    touchCandidate = pressed;
+    touchChangedAt = now;
+    lastRawX = x;
+    lastRawY = y;
+    return;
+  }
+  if (!pressed && now - touchChangedAt >= 120) {
+    touchHeld = false;
+    touchArmed = true;
+  }
+  if (pressed && touchArmed && !touchHeld && now - touchChangedAt >= 100 &&
+      now - lastTouchTime > touchDebounceMs) {
     touchHeld = true;
-    lastTouchTime = millis();
+    touchArmed = false;
+    lastTouchTime = now;
     currentPage = nextEnabledPage(currentPage);
     if (!PAGE_ENABLED[currentPage]) currentPage = firstEnabledPage();
+#if defined(UASM_TFT_HX8357D) && UASM_TFT_HX8357D
+    Serial.print("TFT page: ");
+    Serial.println(currentPage);
+#endif
     drawCurrentLayout();
     updateCurrentPage();
     screenDirty = false;
     lastScreenUpdate = millis();
   }
-  if (!pressed) touchHeld = false;
+#endif
 }
 
 bool splitFields(String s, String out[], int expectedCount) {
@@ -1200,6 +1281,11 @@ bool parseQbitLine(String s) {
 
 void parseIncomingLine(String s, const char* source) {
   if (handleControlCommand(s, source)) {
+    return;
+  }
+  if (s.startsWith("KERNEL|")) {
+    kernelRelease = fitText(s.substring(7), 64);
+    screenDirty = true;
     return;
   }
   if (parseQbitLine(s)) {
@@ -1428,9 +1514,20 @@ void setup() {
   Serial.println("BOOT: setup start");
   loadPersistedPairing();
 
+  Serial.println("BOOT: TFT begin");
   tft.begin();
+  Serial.println("BOOT: TFT initialized");
   tft.setRotation(DISPLAY_ROTATION_VALUE);
+#if UASM_TFT_INVERT >= 0
+  tft.invertDisplay(UASM_TFT_INVERT != 0);
+#endif
   tft.setTouchCalibration(LEFT_X, RIGHT_X, TOP_Y, BOT_Y);
+  tft.fillScreen(BLACK);
+  tft.setTextColor(WHITE);
+  tft.setTextSize(2);
+  tft.setCursor(10, 10);
+  tft.print("UASM starting...");
+  Serial.println("BOOT: TFT startup drawn");
 
   wifiConfigured = wifiCredentialsProvided();
   if (wifiConfigured) {

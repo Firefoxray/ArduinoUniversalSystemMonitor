@@ -2,6 +2,7 @@
 .control_center_sudo_password
 R4_WIFI35/wifi_config.local.h
 config/monitor_config.local.json
+config/preview_targets.local.json
 .control_center_wifi_settings.properties
 R4_WIFI35/display_config.local.h
 R3_MonitorScreen28/display_config.local.h
@@ -16,3 +17,8 @@ R3_MEGA_MonitorScreen35/page_config.local.h
 config/board_page_profiles.properties
 *display_config.local.h
 .last_update_source
+
+# Python-generated files (Qt preview and tests)
+__pycache__/
+*.py[cod]
+.pytest_cache/
