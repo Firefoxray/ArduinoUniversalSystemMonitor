@@ -39,14 +39,13 @@ def storage_lines(mounts, physical=None):
     # Keep the meaningful mount aliases and percentages distinct from physical
     # capacity. Don't describe a partition's usage as whole-disk utilization.
     visible = [(mount, percent) for mount, _, _, _, percent in mounts
-               if mount not in ("/boot", "/boot/efi", "/opt")
-               and not mount.startswith(("/run/credentials/", "/var/lib/flatpak/"))]
+               if not mount.startswith(("/run/credentials/", "/var/lib/flatpak/", "/sys/", "/proc/", "/dev/"))]
     def priority(row):
         mount = row[0]
-        return (0 if mount == "/" else 1 if mount == "/home" else 2, mount)
+        return (0 if mount == "/" else 1 if mount == "/home" else 3 if mount.startswith("/boot") else 2, mount)
     volumes = []
     for mount, percent in sorted(visible, key=priority):
-        label = "root" if mount == "/" else "home" if mount == "/home" else mount
+        label = mount
         suffix = f" {percent:.0f}%"
         volumes.append(clean_field(label, 30-len(suffix)) + suffix)
     if physical is None:
@@ -56,8 +55,11 @@ def storage_lines(mounts, physical=None):
         suffix = " " + size_label(disk.get("size"))
         label = clean_field(disk.get("model"), 30-len(suffix))
         models.append((label + suffix).strip())
-    # Keep root/home first, reserve at least one model row when models exist.
-    # Don't collapse different identical-model drives.
-    first = volumes[:2]
-    lines = first + models[:max(0,8-len(first))] + volumes[2:]
+    # Reserve a separate heading and up to two model rows when volumes compete
+    # for the fixed eight slots. With fewer volumes, show more physical drives.
+    if models:
+        model_slots = min(len(models), max(2, 7 - len(volumes)))
+        lines = volumes[:7-model_slots] + ["Physical drives:"] + models[:model_slots]
+    else:
+        lines = volumes[:8]
     return (lines + ["--"] * 8)[:8]

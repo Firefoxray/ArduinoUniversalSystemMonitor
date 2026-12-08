@@ -12,7 +12,7 @@ import serial
 from serial.tools import list_ports
 
 from .backend import ConfigError, ConfigStore, TelemetrySampler, disk_assignments, disk_percent, drives
-from .protocol import build_arduino_payload, clean_field
+from .protocol import build_preview_payload, clean_field
 from .formatting import os_label, uptime_label, frequency_label, gpu_label
 from .storage_labels import storage_lines
 from .wifi import PairingRejected, pair_socket, verified_board, assignment
@@ -75,7 +75,7 @@ def packet(snapshot, config=None, local_ip=None, battery=None):
         "procs": processes, "storage_lines": lines, "battery_pct": clean_field(battery_pct, 6),
         "battery_state": clean_field(battery_state, 18), "battery_mode": clean_field(battery_mode, 10), "extra_batteries": extra_batteries,
     }
-    return build_arduino_payload(data).encode("ascii", errors="replace")
+    return build_preview_payload(data).encode("ascii", errors="replace")
 
 
 def arduino_usb_ports():

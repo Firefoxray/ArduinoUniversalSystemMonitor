@@ -20,5 +20,5 @@ class FormattingTests(unittest.TestCase):
     def test_storage(self):
         rows = [("/", "/dev/nvme0n1p3", 1, 2, 50), ("/boot", "/dev/nvme0n1p2", 1, 2, 50), ("/home","/dev/nvme0n1p3",1,2,50)]
         lines = storage_lines(rows, [{"model":"Samsung PM9A1","size":512000000000}])
-        self.assertEqual(lines[:3], ["root 50%", "home 50%", "Samsung PM9A1 512GB"])
+        self.assertEqual(lines[:5], ["/ 50%", "/home 50%", "/boot 50%", "Physical drives:", "Samsung PM9A1 512GB"])
         self.assertEqual(len(lines),8)

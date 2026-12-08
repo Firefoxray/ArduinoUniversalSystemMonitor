@@ -30,7 +30,7 @@ def get_battery_status() -> Tuple[str, str, str, List[Dict[str, str]]]:
         lowered = status_text.strip().lower()
         if lowered in {"charging", "pending-charge"}:
             return "Charging"
-        if lowered in {"discharging", "not charging", "full", "unknown", "pending-discharge", "fully-charged"}:
+        if lowered in {"discharging", "not charging", "full", "pending-discharge", "fully-charged"}:
             return "Not Charging"
         return "Unknown"
 
@@ -145,6 +145,8 @@ def get_battery_status() -> Tuple[str, str, str, List[Dict[str, str]]]:
         entry = make_entry(name, label_text, percent_value, state_value)
         if not entry:
             continue
+        if details_map.get("present", "").lower() == "no":
+            continue
         if details_map.get("power supply", "").lower() == "yes" and not looks_like_peripheral(category_hint):
             append_unique(system_supplies, entry)
         elif looks_like_peripheral(category_hint) or not is_system_battery_name(name):
@@ -164,7 +166,7 @@ def get_battery_status() -> Tuple[str, str, str, List[Dict[str, str]]]:
 
     if batt is not None and batt.percent is not None:
         percent = max(0, min(100, int(round(batt.percent))))
-        charging = "Charging" if batt.power_plugged else "Not Charging"
+        charging = "Not Charging" if not batt.power_plugged or percent == 100 else "Unknown"
         return str(percent), charging, "LAPTOP", extra_supplies[:EXTRA_BATTERY_SLOTS]
 
     return "N/A", "DESKTOP", "DESKTOP", extra_supplies[:EXTRA_BATTERY_SLOTS]

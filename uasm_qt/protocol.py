@@ -67,3 +67,15 @@ def build_arduino_payload(snapshot) -> str:
             f"expected {ARDUINO_PAYLOAD_FIELD_COUNT}"
         )
     return "|".join(fields) + "\n"
+
+
+def build_preview_payload(snapshot):
+    """Correct the legacy encoder's interleaved battery fields for grouped TFT parsers.
+
+    Leave the original function intact for the legacy-source parity test. All
+    preview senders use this adapter; the 73 field count is unchanged.
+    """
+    fields = build_arduino_payload(snapshot).rstrip("\n").split("|")
+    tail = fields[67:73]
+    fields[67:73] = tail[::2] + [("--" if state.casefold() == "unknown" else state) for state in tail[1::2]]
+    return "|".join(fields) + "\n"
