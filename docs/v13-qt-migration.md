@@ -312,3 +312,16 @@ changing VERSION or the checked-in generated headers. Separate KERNEL metadata
 line preserves the 73-field payload; R4 CPU page displays it when sent by the
 new preview Linux sender, not by existing stable services. Qt displays kernel
 on Overview. Physical multi-board and firmware validation remain pending.
+
+### Launchers and Intel permission diagnostics
+
+Diagnostics can install a per-user Qt application menu shortcut on Linux or
+Start menu shortcut on Windows. The command-line equivalent is
+python -m uasm_qt.launcher from the preview checkout. Existing Java shortcuts
+are untouched. Windows uses the preview interpreter (pythonw when available)
+and does not install a service. On Linux the optional Intel repair uses an
+interactive terminal and grants only CAP_PERFMON to the protected distro
+intel_gpu_top binary after explicit approval; it refuses to overwrite any
+existing capability state. The check reads the capability again after the
+terminal closes. No global perf sysctl changes. Hardware and Windows launcher
+installation still require testing.

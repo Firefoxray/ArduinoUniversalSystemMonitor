@@ -13,7 +13,10 @@ def service_command(verb):
 
 
 def terminal_command(verb, which=shutil.which):
-    command = [SUDO, *service_command(verb)]
+    return terminal_exec([SUDO, *service_command(verb)], which)
+
+
+def terminal_exec(command, which=shutil.which):
     for terminal, flags in (
         ("konsole", ["--nofork", "-e"]),
         ("gnome-terminal", ["--wait", "--"]),

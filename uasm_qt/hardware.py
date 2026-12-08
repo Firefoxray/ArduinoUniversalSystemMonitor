@@ -182,6 +182,8 @@ def gpu_intel(drm_root: Path = Path("/sys/class/drm")) -> GPU | None:
                 result = subprocess.run([cli, "-J", "-s", "250", "-d", f"drm:/dev/dri/{card.name}", "-o", "-"],
                                         capture_output=True, timeout=1.2)
                 load = intel_busy(result.stdout)
+                if load is None and b"Permission denied" in result.stderr:
+                    source = "Intel DRM · PMU permission denied; see Diagnostics"
             except subprocess.TimeoutExpired as exc:
                 load = intel_busy(exc.stdout)
             except OSError:

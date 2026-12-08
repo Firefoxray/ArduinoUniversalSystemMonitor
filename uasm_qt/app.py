@@ -29,6 +29,8 @@ from .backend import (
 from .wifi import discover as discover_wifi, assignment
 from .flash import boards as usb_boards
 from .multi_sender import parse_targets
+from .launcher import install_shortcut
+from .intel_permissions import capability_status, repair_command
 from .sender_control import SenderControl
 from .updater import PreviewUpdater
 from .flash_ui import FlashPanel
@@ -538,7 +540,7 @@ class ControlCenter(QWidget):
         self.launch_update_worker()
 
     def launch_update_worker(self, plan=None):
-        if self.update_busy or self.flash_panel.busy:
+        if self.update_busy or self.flash_panel.busy or getattr(self, "intel_repair_process", None) is not None:
             return
         self.update_busy = True
         self.update_button.setEnabled(False)
@@ -823,6 +825,14 @@ class ControlCenter(QWidget):
     def diagnostics(self):
         body, layout = page("Diagnostics", "Read-only local hardware and runtime diagnostics.")
         layout.addWidget(action("Run Doctor" if sys.platform == "linux" else "Run Preview Diagnostics", self.run_diagnostics))
+        layout.addWidget(action("Install application shortcut", self.install_app_shortcut, tip="Create a per-user application menu / Windows Start menu launcher for this checkout."))
+        if sys.platform == "linux":
+            self.intel_permission_label = text("Intel GPU permissions: run check", muted=True)
+            layout.addWidget(self.intel_permission_label)
+            buttons = QHBoxLayout()
+            buttons.addWidget(action("Check Intel permissions", self.check_intel_permissions))
+            buttons.addWidget(action("Repair Intel permissions", self.repair_intel_permissions, tip="Optional: grants CAP_PERFMON to the distribution intel_gpu_top executable after confirmation."))
+            layout.addLayout(buttons)
         self.doctor_view = QPlainTextEdit()
         self.doctor_view.setReadOnly(True)
         layout.addWidget(self.doctor_view, 1)
@@ -1116,7 +1126,7 @@ class ControlCenter(QWidget):
         self.select(2)
 
     def closeEvent(self, event):
-        if self.update_busy or self.flash_panel.busy:
+        if self.update_busy or self.flash_panel.busy or getattr(self, "intel_repair_process", None) is not None:
             event.ignore()
             return
         if self.sender:
@@ -1275,6 +1285,48 @@ class ControlCenter(QWidget):
         process.finished.connect(done)
         process.errorOccurred.connect(failed)
         process.start("journalctl", args)
+
+    def install_app_shortcut(self):
+        try:
+            path = install_shortcut(ROOT)
+            self.app_log(f"Installed application shortcut: {path}")
+            QMessageBox.information(self, "Application shortcut", f"Installed:\n{path}")
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            QMessageBox.warning(self, "Application shortcut", str(exc))
+
+    def check_intel_permissions(self):
+        self.intel_permission_label.setText("Intel GPU permissions: " + capability_status())
+
+    def repair_intel_permissions(self):
+        if getattr(self, "intel_repair_process", None) is not None:
+            return
+        try:
+            program, arguments = repair_command()
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Intel GPU permissions", str(exc))
+            return
+        answer = QMessageBox.question(self, "Grant performance monitoring access?",
+            "Grant CAP_PERFMON to /usr/bin/intel_gpu_top? Users able to execute this binary "
+            "can then access privileged performance counters. This does not change global "
+            "perf settings. A package update may remove the capability.")
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        process = QProcess(self)
+        self.intel_repair_process = process
+        self.intel_permission_label.setText("Authorize in the terminal using fingerprint or password.")
+        def finished(*_):
+            if self.intel_repair_process is not process:
+                return
+            self.intel_repair_process = None
+            self.check_intel_permissions()
+            self.app_log(self.intel_permission_label.text())
+            process.deleteLater()
+        process.finished.connect(finished)
+        def failed(error):
+            if error == QProcess.ProcessError.FailedToStart:
+                finished()
+        process.errorOccurred.connect(failed)
+        process.start(program, arguments)
 
     def run_diagnostics(self):
         self.app_log("Running diagnostics")

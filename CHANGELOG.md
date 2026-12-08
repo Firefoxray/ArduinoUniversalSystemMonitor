@@ -1,4 +1,5 @@
 ## Unreleased
+- v13 development: multi-target USB/Wi-Fi preview sender with per-board connection status, serial identity and independent retries; v13 firmware staging labels, R4 kernel metadata, per-user shortcuts, and optional Intel performance-counter permissions diagnostics.
 - v13 development: native per-board Qt compile/upload, orientation and R4 Wi-Fi assignment configuration, Intel DRM/optional intel_gpu_top telemetry, and clearer Qt build identification. Legacy Java retained; stable runtime and firmware version unchanged.
 
 ## v12.1 - 2026-09-15
