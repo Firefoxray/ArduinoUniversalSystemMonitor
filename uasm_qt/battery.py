@@ -28,10 +28,12 @@ def run_command(args):
 def get_battery_status() -> Tuple[str, str, str, List[Dict[str, str]]]:
     def normalize_status(status_text: str) -> str:
         lowered = status_text.strip().lower()
-        if lowered in {"charging", "pending-charge"}:
+        if lowered in {"charging"}:
             return "Charging"
         if lowered in {"discharging", "not charging", "full", "pending-discharge", "fully-charged"}:
             return "Not Charging"
+        if lowered == "pending-charge":
+            return "Pending charge"
         return "Unknown"
 
     def is_system_battery_name(name: str) -> bool:
@@ -122,7 +124,7 @@ def get_battery_status() -> Tuple[str, str, str, List[Dict[str, str]]]:
 
     for raw_path in upower_paths:
         device_path = raw_path.strip()
-        if not device_path or "/battery_" not in device_path and not any(token in device_path.lower() for token in ("headset", "speaker", "mouse", "keyboard", "controller", "device")):
+        if not device_path or "/battery_" not in device_path and not any(token in device_path.lower() for token in ("headset", "speaker", "mouse", "keyboard", "controller", "device", "phone")):
             continue
         try:
             details = run_command(["upower", "-i", device_path])

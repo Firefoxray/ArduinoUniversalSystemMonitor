@@ -102,7 +102,7 @@ class Frames:
         with self.lock:
             return self.frame
 
-def _run_multi(targets, sampler, config, stop, interval):
+def _run_multi(targets, sampler, config, stop, interval, service_mode=False):
     from .sender import packet
     from .extras import Extras
     extras = Extras(config, stop)
@@ -164,7 +164,7 @@ def _run_multi(targets, sampler, config, stop, interval):
         report(index, "Stopped")
 
     def linux_free():
-        return sys.platform != "linux" or service_state()[0] in ("inactive", "failed")
+        return service_mode or sys.platform != "linux" or service_state()[0] in ("inactive", "failed")
 
     if not linux_free():
         print("Linux service is not inactive; preview sender refused.", flush=True)
@@ -185,19 +185,22 @@ def _run_multi(targets, sampler, config, stop, interval):
             battery, qbt = extras.snapshot()
             frames.put((packet(sampler.sample(), config, battery=battery), qbt))
             stop.wait(interval)
+        all_blocked = not stop.is_set() and not any(t.is_alive() for t in threads)
     except KeyboardInterrupt:
-        pass
+        all_blocked = False
     finally:
         stop.set()
         deadline = time.monotonic() + 4
         for thread in threads:
             thread.join(timeout=max(0, deadline - time.monotonic()))
-    return 0
+    # If every worker blocked on a changed board identity, do not silently
+    # claim a healthy service. Systemd will report the failure.
+    return 1 if all_blocked else 0
 
-def run_multi(targets, sampler, config, stop, interval):
+def run_multi(targets, sampler, config, stop, interval, service_mode=False):
     """Use the existing Linux sender lock without truncating another process's lock."""
     if sys.platform != "linux":
-        return _run_multi(targets, sampler, config, stop, interval)
+        return _run_multi(targets, sampler, config, stop, interval, service_mode)
     import fcntl
     import stat
     fd = None
@@ -212,6 +215,6 @@ def run_multi(targets, sampler, config, stop, interval):
         print(f"Cannot acquire legacy sender lock: {exc}. Stop other senders first.", flush=True)
         return 1
     try:
-        return _run_multi(targets, sampler, config, stop, interval)
+        return _run_multi(targets, sampler, config, stop, interval, service_mode)
     finally:
         os.close(fd)

@@ -29,6 +29,9 @@ from .backend import (
 from .wifi import discover as discover_wifi, assignment
 from .flash import boards as usb_boards
 from .multi_sender import parse_targets
+from .service_runner import save_targets, load_targets
+from .service_install import installed_here
+from .service_auth import terminal_exec
 from .launcher import install_shortcut
 from .intel_permissions import capability_status, repair_command
 from .sender_control import SenderControl
@@ -540,7 +543,10 @@ class ControlCenter(QWidget):
         self.launch_update_worker()
 
     def launch_update_worker(self, plan=None):
-        if self.update_busy or self.flash_panel.busy or getattr(self, "intel_repair_process", None) is not None:
+        if self.update_busy or self.flash_panel.busy or getattr(self, "intel_repair_process", None) is not None or getattr(self, "migration_process", None) is not None:
+            return
+        if plan and sys.platform == "linux" and installed_here() and service_state()[0] not in ("inactive", "failed"):
+            QMessageBox.warning(self, "Update blocked", "Stop the installed v13 service in Board management before updating this checkout. Start it again afterward.")
             return
         self.update_busy = True
         self.update_button.setEnabled(False)
@@ -633,7 +639,14 @@ class ControlCenter(QWidget):
             self.sender_port.itemChanged.connect(self.sync_sender_buttons)
             sender_inner.addWidget(self.sender_port)
             if sys.platform == "linux":
-                sender_inner.addWidget(text("Stop the installed Linux monitor in Board management before using this preview sender.", muted=True))
+                self.service_mode_label = text("Installed service: checking…", muted=True)
+                sender_inner.addWidget(self.service_mode_label)
+                service_actions = QHBoxLayout()
+                service_actions.addWidget(action("Save service targets", self.save_service_targets, tip="Save selected board identities for boot. Restart the installed sender to apply changes."))
+                service_actions.addWidget(action("Install v13 service", lambda: self.migrate_service("migrate"), tip="Replace the legacy runtime via a reversible systemd override."))
+                service_actions.addWidget(action("Restore legacy service", lambda: self.migrate_service("rollback")))
+                sender_inner.addLayout(service_actions)
+                sender_inner.addWidget(text("Manage the installed service in Board management. Foreground sending is available only when it is stopped.", muted=True))
             port_row.addWidget(action("Refresh USB", self.refresh_sender_ports))
             port_row.addWidget(action("Scan Wi-Fi", self.scan_wifi))
             sender_inner.addLayout(port_row)
@@ -852,8 +865,8 @@ class ControlCenter(QWidget):
         return scroll(self.flash_panel)
 
     def flash_blocker(self):
-        if self.update_busy:
-            return "Wait for the update to finish."
+        if self.update_busy or getattr(self, "migration_process", None) is not None:
+            return "Finish the update or service migration first."
         if self.sender and self.sender.running:
             return "Stop the preview sender on Overview before flashing or changing the service."
         return ""
@@ -916,13 +929,73 @@ class ControlCenter(QWidget):
         self.local_service_state = state
         if sys.platform == "linux":
             self.metrics[7].setText(state)
-            self.footer.setText(f"Monitor: {state} ({enabled})  •  Runtime: {version()}  •  Qt preview")
+            runtime = "v13.0-dev" if installed_here() else version()
+            self.footer.setText(f"Monitor: {state} ({enabled})  •  Runtime: {runtime}")
+            self.service_mode_label.setText(f"Installed service: {runtime} · {state} · {enabled}")
             if self.sender and self.sender.running and state not in ("inactive", "failed"):
                 self.sender.stop()
         if self.sender:
             self.sender_status_changed(self.sender.state)
         self.refresh_devices()
         self.refresh_sender_ports()
+
+    def save_service_targets(self):
+        try:
+            targets = save_targets("[" + ",".join(self.selected_targets()) + "]")
+            self.app_log(f"Saved {len(targets)} boot service target(s)")
+            QMessageBox.information(self, "Service targets", "Saved. Restart the installed v13 service in Board management to apply.")
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Service targets", str(exc))
+
+    def migrate_service(self, verb):
+        if self.update_busy or self.flash_panel.busy or getattr(self, "migration_process", None) is not None:
+            return
+        if verb == "migrate" and installed_here():
+            QMessageBox.information(self, "Service migration", "v13 is already installed from this checkout. Save service targets and restart it to apply changes.")
+            return
+        if verb == "rollback" and not installed_here():
+            QMessageBox.information(self, "Service migration", "No v13 override for this checkout.")
+            return
+        command = terminal_exec([sys.executable, str(ROOT / "uasm_qt/service_install.py"), verb])
+        if not command:
+            QMessageBox.warning(self, "Service migration", f"Run in your terminal: cd {ROOT} && python3 -m uasm_qt.service_install {verb}")
+            return
+        if verb == "migrate":
+            if QMessageBox.question(self, "Install v13 boot service",
+                "Use the checked boards as persistent targets? The foreground sender will stop. "
+                "The existing service will switch to v13 and start automatically at boot. Its original unit is preserved.") != QMessageBox.StandardButton.Yes:
+                return
+            try:
+                save_targets("[" + ",".join(self.selected_targets()) + "]")
+            except (OSError, ValueError) as exc:
+                QMessageBox.warning(self, "Service migration", str(exc))
+                return
+        elif QMessageBox.question(self, "Restore legacy service",
+                "Remove the v13 override and restore the legacy service's original start/enable policy?") != QMessageBox.StandardButton.Yes:
+            return
+        self.sender.shutdown()
+        process = QProcess(self)
+        self.migration_process = process
+        process.setWorkingDirectory(str(ROOT))
+        self.app_log(f"Service migration: {verb}; authorize in the terminal")
+        def finished(*_):
+            if self.migration_process is not process:
+                return
+            self.migration_process = None
+            process.deleteLater()
+            self.refresh_status()
+            self.app_log(f"Service migration terminal closed; v13 override for this checkout: {installed_here()}")
+            QMessageBox.information(self, "Service migration", "Check the installed service status and Linux service logs. Terminal closure alone does not prove success.")
+        process.finished.connect(finished)
+        def failed(error):
+            if error == QProcess.ProcessError.FailedToStart:
+                self.migration_process = None
+                process.deleteLater()
+                self.refresh_status()
+                QMessageBox.warning(self, "Service migration", "Could not open the authorization terminal.")
+        process.errorOccurred.connect(failed)
+        process.start(*command)
+        self.sync_sender_buttons()
 
     def selected_targets(self):
         return tuple(self.sender_port.item(i).data(Qt.ItemDataRole.UserRole)
@@ -933,6 +1006,16 @@ class ControlCenter(QWidget):
         if not self.sender or self.sender.running or self.sender.stopping:
             return
         previous = set(self.selected_targets())
+        if not previous and not getattr(self, "_boot_targets_loaded", False):
+            self._boot_targets_loaded = True
+            try:
+                from dataclasses import asdict
+                saved = load_targets()
+                # Compare stable identity rather than a potentially changed USB port.
+                self._saved_target_keys = {(t.kind, t.serial.casefold(), t.port if t.kind == "wifi" else "") for t in saved}
+            except (OSError, ValueError):
+                self._saved_target_keys = set()
+        saved_keys = getattr(self, "_saved_target_keys", set())
         self.sender_port.blockSignals(True)
         self.sender_port.clear()
         self.sender_rows.clear()
@@ -942,7 +1025,8 @@ class ControlCenter(QWidget):
             item.setData(Qt.ItemDataRole.UserRole, value)
             item.setData(Qt.ItemDataRole.UserRole + 1, label)
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-            item.setCheckState(Qt.CheckState.Checked if value in previous else Qt.CheckState.Unchecked)
+            key = (descriptor["kind"], descriptor["serial"].casefold(), descriptor["port"] if descriptor["kind"] == "wifi" else "")
+            item.setCheckState(Qt.CheckState.Checked if value in previous or key in saved_keys else Qt.CheckState.Unchecked)
             self.sender_port.addItem(item)
         for board in usb_boards():
             if board.serial:
@@ -954,6 +1038,7 @@ class ControlCenter(QWidget):
                     {"kind":"wifi", "port":f"{board.address}:{board.tcp_port}", "serial":board.board_id,
                      "name":board.name, "discovery":self.last_scan_port})
         self.sender_port.blockSignals(False)
+        self._saved_target_keys = set()
         self.sync_sender_buttons()
 
     def sync_sender_buttons(self, *_args):
@@ -961,7 +1046,7 @@ class ControlCenter(QWidget):
             return
         selected = bool(self.selected_targets())
         free = sys.platform != "linux" or self.local_service_state in ("inactive", "failed")
-        self.start_sender_button.setEnabled(selected and free and not self.sender.running and not self.sender.stopping and not getattr(getattr(self, "flash_panel", None), "busy", False) and not self.update_busy)
+        self.start_sender_button.setEnabled(selected and free and not self.sender.running and not self.sender.stopping and not getattr(getattr(self, "flash_panel", None), "busy", False) and not self.update_busy and getattr(self, "migration_process", None) is None)
         self.stop_sender_button.setEnabled(self.sender.running and not self.sender.stopping)
         self.restart_sender_button.setEnabled(free and self.sender.running and not self.sender.stopping)
         self.sender_port.setEnabled(not self.sender.running and not self.sender.stopping)
@@ -997,7 +1082,7 @@ class ControlCenter(QWidget):
         self.app_log(line)
 
     def start_preview_sender(self):
-        if self.flash_panel.busy or self.update_busy or self.sender.running:
+        if self.flash_panel.busy or self.update_busy or self.sender.running or getattr(self, "migration_process", None) is not None:
             return
         if sys.platform == "linux" and service_state()[0] not in ("inactive", "failed"):
             QMessageBox.warning(self, "Preview sender", "Stop the installed Linux monitor first.")
@@ -1132,7 +1217,7 @@ class ControlCenter(QWidget):
         self.select(2)
 
     def closeEvent(self, event):
-        if self.update_busy or self.flash_panel.busy or getattr(self, "intel_repair_process", None) is not None:
+        if self.update_busy or self.flash_panel.busy or getattr(self, "intel_repair_process", None) is not None or getattr(self, "migration_process", None) is not None:
             event.ignore()
             return
         if self.sender:

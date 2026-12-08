@@ -358,3 +358,17 @@ for this sender-only update, and the 73-field encoder remains unchanged.
 ### Storage and peripheral display cleanup
 
 Literal mount paths (including boot volumes when present) precede a separate Physical drives heading within the eight legacy rows. When space is limited, reserve up to two model rows and prioritize root/home and non-boot mounts. The preview packet adapter corrects the inherited interleaved extra-battery labels/states to the grouped order expected by R4 and Mega TFT parsers. Unknown peripheral states are omitted; known percentages remain visible, including phones. The legacy encoder and installed service are unchanged. No reflash required.
+
+### Opt-in Linux v13 boot service
+
+Overview provides Save service targets, Install v13 service, and Restore legacy
+service. Migration uses a single named systemd drop-in on the existing
+arduino-monitor.service, preserving its original unit and user. A local ignored
+JSON file stores explicit board identities; old Wi-Fi boards without identity
+must be reflashed first. The headless service has no Qt imports, uses the legacy
+advisory lock, handles SIGTERM, and starts at boot. Rollback removes only the
+migration override and restores the original enabled/active state. Existing
+custom drop-ins, root services and mismatched users are refused. Stop the v13
+service before applying checkout updates, then start it again. No automatic
+software updates. This migration has not been physically tested; service state
+alone does not confirm telemetry. Inspect journal logs and the display.
