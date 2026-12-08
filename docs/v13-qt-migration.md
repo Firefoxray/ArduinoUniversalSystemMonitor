@@ -372,3 +372,5 @@ custom drop-ins, root services and mismatched users are refused. Stop the v13
 service before applying checkout updates, then start it again. No automatic
 software updates. This migration has not been physically tested; service state
 alone does not confirm telemetry. Inspect journal logs and the display.
+
+Fedora migration allows the exact distro-wide `/usr/lib/systemd/system/service.d/10-timeout-abort.conf` path without modifying it. All other existing drop-ins still require manual review. Regression tests cover the vendor path alone and alongside custom overrides.

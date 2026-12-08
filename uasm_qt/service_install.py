@@ -24,6 +24,12 @@ UNIT = "arduino-monitor.service"
 SYSTEMCTL = "/usr/bin/systemctl"
 DROPIN = Path("/etc/systemd/system/arduino-monitor.service.d/90-uasm-v13.conf")
 MARKER = "# UASM v13 migration"
+# Fedora ships this service-wide timeout policy. Preserve it; it is not
+# a monitor-specific customization. Unknown paths still require review.
+ALLOWED_VENDOR_DROPINS = frozenset({"/usr/lib/systemd/system/service.d/10-timeout-abort.conf"})
+
+def conflicting_dropins(value):
+    return [path for path in value.split() if path not in ALLOWED_VENDOR_DROPINS]
 
 def command(*args, capture=False, check=True):
     return subprocess.run(args, text=True, capture_output=capture, check=check)
@@ -85,9 +91,9 @@ def migrate():
     require_user()
     if DROPIN.exists() or DROPIN.is_symlink():
         raise ValueError("A v13 override already exists. Use rollback or restart the service.")
-    dropins = show("DropInPaths")
+    dropins = conflicting_dropins(show("DropInPaths"))
     if dropins:
-        raise ValueError(f"Existing unit overrides found: {dropins}. Inspect systemctl cat before migrating.")
+        raise ValueError(f"Existing unit overrides found: {' '.join(dropins)}. Inspect systemctl cat before migrating.")
     exec_start = show("ExecStart")
     if "UniversalArduinoMonitor.py" not in exec_start:
         raise ValueError(f"Existing unit does not match the expected legacy sender: {exec_start}")

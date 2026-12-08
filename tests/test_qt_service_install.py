@@ -38,3 +38,12 @@ class ServiceInstallTests(unittest.TestCase):
                 self.assertIn("Existing override", result["message"])
         finally:
             os.chdir(cwd)
+
+    def test_fedora_vendor_dropin_allowed(self):
+        from uasm_qt.service_install import conflicting_dropins
+        vendor = "/usr/lib/systemd/system/service.d/10-timeout-abort.conf"
+        custom = "/etc/systemd/system/arduino-monitor.service.d/override.conf"
+        self.assertEqual(conflicting_dropins(""), [])
+        self.assertEqual(conflicting_dropins(vendor), [])
+        self.assertEqual(conflicting_dropins(vendor + " " + custom), [custom])
+        self.assertEqual(conflicting_dropins("/etc/systemd/system/service.d/10-timeout-abort.conf"), ["/etc/systemd/system/service.d/10-timeout-abort.conf"])
